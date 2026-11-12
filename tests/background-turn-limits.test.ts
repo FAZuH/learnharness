@@ -87,8 +87,8 @@ test("unbounded shared runs still stop on cancellation and propagate provider fa
 	assert.equal(failed.faux.state.callCount, 1);
 });
 
-test("removing the cap does not reinterpret a naturally empty response as successful research text", async () => {
-	const { faux, engine } = scripted([fauxAssistantMessage("")]);
+test("removing the cap bounds continuations without reinterpreting an empty response as research text", async () => {
+	const { faux, engine } = scripted(Array.from({ length: 5 }, () => fauxAssistantMessage("")));
 	assert.equal(await runResearcherAgent("Offline", { engine }), "");
-	assert.equal(faux.state.callCount, 1, "no new retry or finalization policy");
+	assert.equal(faux.state.callCount, 5, "four bounded continuations after the empty response");
 });
