@@ -93,6 +93,27 @@ export function persistTurn(
 }
 
 /**
+ * The settle contract both TurnDriver adapters feed: FULL final message state
+ * (write-ahead prefix + this turn's new output) and the count of leading
+ * messages already durable at turn start. A driver emitting only new messages
+ * cannot use this seam — its base count would slice past its own output and
+ * persist nothing.
+ */
+export interface TurnSettleInput {
+	readonly fullState: readonly AgentMessage[];
+	readonly baseCount: number;
+	readonly isAborted: boolean;
+}
+
+export function settlePersistTurn(
+	chatStore: ChatStore,
+	chatId: string,
+	settle: TurnSettleInput,
+): LhMessage[] {
+	return persistTurn(chatStore, chatId, settle.baseCount, settle.fullState, settle.isAborted);
+}
+
+/**
  * The graph write channel (vision §1 construction): the extraction pipeline
  * (extractor → auditor → merger — the sole graph writer) runs ASYNC once a
  * chat's UNCOVERED transcript tokens reach the chunk budget

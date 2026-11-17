@@ -9,6 +9,7 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
+import { closeAcpSession } from "../agent/acp/teacher-session.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -178,6 +179,7 @@ function finishChatRecordDeletion(chatId: string): number {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
+		closeAcpSession(chatId); // a cached OpenCode process has no chat to teach
 	}
 	return jobsRemoved;
 }
