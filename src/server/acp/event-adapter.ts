@@ -3,6 +3,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import type { LhMessage } from "../../core/native-messages.ts";
 import type { AcpUpdate } from "../../agent/acp/acp-client.ts";
+import { resolveHarness, type HarnessConfig } from "../../agent/acp/harness-config.ts";
 import type { PoseCall, PoseQuestion } from "../../agent/acp/pose-bridge.ts";
 import type { TurnWireEvent } from "../pi/ui-stream.ts";
 
@@ -52,6 +53,7 @@ function quizArguments(pose: PoseQuestion): Record<string, unknown> {
  */
 export class AcpEventAdapter {
 	private readonly hooks: AcpAdapterHooks;
+	private readonly harness: HarnessConfig;
 	private content: Content[] = [];
 	private started = false;
 	private ended = false;
@@ -59,20 +61,21 @@ export class AcpEventAdapter {
 	private poseToolCallId?: string;
 	private usage: Usage = emptyUsage();
 
-	constructor(hooks: AcpAdapterHooks) {
+	constructor(hooks: AcpAdapterHooks, harness: HarnessConfig = resolveHarness()) {
 		this.hooks = hooks;
+		this.harness = harness;
 	}
 
 	/** The ACP wire omits the pi/LH envelope fields (api, provider, model,
-	 * usage, stopReason). Stamp the virtual OpenCode owner so the unchanged
+	 * usage, stopReason). Stamp the configured harness owner so the unchanged
 	 * dock can render every streamed snapshot. */
 	private snapshot(): LhMessage {
 		return {
 			role: "assistant",
 			content: [...this.content],
-			api: "openai-completions",
-			provider: "opencode",
-			model: "opencode/acp",
+			api: this.harness.identity.api,
+			provider: this.harness.identity.provider,
+			model: this.harness.identity.model,
 			usage: this.usage,
 			stopReason: this.posed ? "toolUse" : "pending",
 			timestamp: Date.now(),
@@ -164,7 +167,7 @@ export class AcpEventAdapter {
 	}
 
 	captureUsage(raw: Record<string, unknown> | undefined): void {
-		if (!raw) return;
+		if (!this.harness.supportsUsage || !raw) return;
 		const n = (key: string) => Number(raw[key] ?? 0) || 0;
 		this.usage = {
 			input: n("inputTokens"),
@@ -197,9 +200,9 @@ export class AcpEventAdapter {
 		const assistant = {
 			role: "assistant",
 			content: [...this.content],
-			api: "openai-completions",
-			provider: "opencode",
-			model: "opencode/acp",
+			api: this.harness.identity.api,
+			provider: this.harness.identity.provider,
+			model: this.harness.identity.model,
 			usage: this.usage,
 			stopReason: this.posed ? "stop" : "stop",
 			timestamp: Date.now(),

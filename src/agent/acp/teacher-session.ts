@@ -2,12 +2,37 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { AcpClient, type AcpPromptBlock, type AcpUpdate } from "./acp-client.ts";
-import { createPoseBridge, type PoseBridge, type PoseCall, type PoseQuestion } from "./pose-bridge.ts";
+import { AcpClient, type AcpAgentCapabilities, type AcpPromptBlock, type AcpUpdate } from "./acp-client.ts";
+import { createPoseBridge, createStdioPoseBridge, type PoseCall, type PoseQuestion, type PoseTransportBridge } from "./pose-bridge.ts";
 import { composeAgentsMd, RESTRICTED_AGENT_MD } from "./instructions.ts";
+import { instructionMode, instructionPromptBlocks, sessionSystemPrompt, type InstructionMode } from "./instruction-channel.ts";
+import { resolveHarness, type HarnessConfig, type HarnessConfigOption } from "./harness-config.ts";
+
+export function optionalCallPlan(harness: HarnessConfig, caps: AcpAgentCapabilities): {
+	configOption: HarnessConfigOption | undefined;
+	steeringMethod: string | undefined;
+} {
+	const configOption = caps.hasConfigOptions ? harness.configOption : undefined;
+	const steeringMethod = harness.steeringMethod && caps.supportsMethod(harness.steeringMethod)
+		? harness.steeringMethod
+		: undefined;
+	return { configOption, steeringMethod };
+}
+
+export type AcpClientFactory = (opts: ConstructorParameters<typeof AcpClient>[0]) => AcpClient;
+export type PoseBridgeFactory = (transport: "http" | "stdio", harness: HarnessConfig) => Promise<PoseTransportBridge>;
+
+export function mcpTransport(harness: HarnessConfig, caps: AcpAgentCapabilities): "http" | "stdio" {
+	if (harness.allowHttpMcp === false) return "stdio";
+	return caps.supportsHttpMcp() ? "http" : "stdio";
+}
+
+const defaultBridgeFactory: PoseBridgeFactory = (transport, harness) => transport === "http"
+	? createPoseBridge(harness)
+	: createStdioPoseBridge({ config: harness });
 
 interface SessionGlobal {
-	__lhAcpBridge?: Promise<PoseBridge>;
+	__lhAcpBridges?: Set<PoseTransportBridge>;
 	__lhAcpByChat?: Map<string, AcpTeacherSession>;
 	__lhAcpBySessionId?: Map<string, AcpTeacherSession>;
 	__lhAcpExitHook?: boolean;
@@ -25,6 +50,12 @@ export function closeAcpSession(chatId: string): void {
 export function closeAllAcpSessions(): void {
 	const g = globals();
 	for (const session of [...(g.__lhAcpByChat?.values() ?? [])]) session.close(true);
+	for (const bridge of [...(g.__lhAcpBridges ?? [])]) {
+		void bridge.close().catch((error: unknown) => {
+			console.error("[acp session] bridge close failed:", error instanceof Error ? error.name : "unknown error");
+		});
+	}
+	g.__lhAcpBridges?.clear();
 	g.__lhAcpByChat?.clear();
 	g.__lhAcpBySessionId?.clear();
 }
@@ -40,14 +71,14 @@ function sessionRoot(): string {
 	return process.env.LH_ACP_SESSION_ROOT ?? path.join(os.tmpdir(), "learnharness-acp");
 }
 
-function bridge(): Promise<PoseBridge> {
-	const g = globals();
-	return (g.__lhAcpBridge ??= createPoseBridge());
-}
-
-/** Consume the graded payload a pose left pending, keyed by toolCallId. */
+/** Consume the graded payload a pose left pending, keyed by toolCallId.
+ *  Bridges are per-session; a toolCallId is unique, so only one holds it. */
 export async function takePosePending(toolCallId: string): Promise<PoseQuestion | undefined> {
-	return (await bridge()).takePending(toolCallId);
+	for (const bridge of globals().__lhAcpBridges ?? []) {
+		const pose = bridge.takePending(toolCallId);
+		if (pose) return pose;
+	}
+	return undefined;
 }
 
 /** Route a bridge pose to the ACP session it belongs to. */
@@ -79,10 +110,24 @@ export class AcpTeacherSession {
 	private busy = false;
 	private updateHandler: (update: AcpUpdate, sessionId: string) => void = () => {};
 	private history: string;
+	private step = "";
+	private poseToolAddress = "";
+	private mode: InstructionMode = "file";
+	private steerMethod?: string;
+	private bridge?: PoseTransportBridge;
+	private readonly clientFactory: AcpClientFactory;
+	private readonly bridgeFactory: PoseBridgeFactory;
 
-	constructor(chatId: string, history: string) {
+	constructor(
+		chatId: string,
+		history: string,
+		clientFactory: AcpClientFactory = (opts) => new AcpClient(opts),
+		bridgeFactory: PoseBridgeFactory = defaultBridgeFactory,
+	) {
 		this.chatId = chatId;
 		this.history = history;
+		this.clientFactory = clientFactory;
+		this.bridgeFactory = bridgeFactory;
 	}
 
 	async start(opts: StartOptions): Promise<void> {
@@ -96,36 +141,61 @@ export class AcpTeacherSession {
 	}
 
 	private async startSession(opts: StartOptions): Promise<void> {
+		const harness = resolveHarness();
 		const safeId = this.chatId.replace(/[^a-zA-Z0-9_-]/g, "_");
 		const base = path.join(sessionRoot(), safeId);
 		this.cwd = path.join(base, "workspace");
 		this.configDir = path.join(base, "config");
 		fs.mkdirSync(this.cwd, { recursive: true });
-		fs.mkdirSync(path.join(this.cwd, ".opencode", "agents"), { recursive: true });
 		fs.mkdirSync(this.configDir, { recursive: true });
-		fs.writeFileSync(path.join(this.cwd, "AGENTS.md"), composeAgentsMd({
+		const composeOpts = {
 			history: this.history,
 			step: opts.firstStep,
 			enabledSegmentKeys: opts.enabledSegmentKeys,
-		}));
-		fs.writeFileSync(path.join(this.cwd, ".opencode", "agents", "lh-teacher.md"), RESTRICTED_AGENT_MD);
+			poseToolAddress: harness.poseToolAddress,
+		};
+		if (harness.instructionChannel === "file") {
+			fs.mkdirSync(path.join(this.cwd, ".opencode", "agents"), { recursive: true });
+			fs.writeFileSync(path.join(this.cwd, "AGENTS.md"), composeAgentsMd(composeOpts));
+			fs.writeFileSync(path.join(this.cwd, ".opencode", "agents", "lh-teacher.md"), RESTRICTED_AGENT_MD);
+		}
 
-		const poseBridge = await bridge();
-		poseBridge.setPoseHandler(dispatchPose);
-		this.client = new AcpClient({
+		const childEnv: Record<string, string | undefined> = { ...harness.extraEnv };
+		if (harness.configDirEnv) childEnv[harness.configDirEnv.name] = this.configDir;
+		this.client = this.clientFactory({
 			cwd: this.cwd,
-			env: { OPENCODE_CONFIG_DIR: this.configDir },
+			command: harness.command,
+			args: [...harness.args],
+			env: childEnv,
 			onStderr: opts.onStderr,
 		});
 		this.client.onUpdate((update, sessionId) => this.updateHandler(update, sessionId));
 		await this.client.initialize();
-		const created = await this.client.newSession({
+		const caps = this.client.capabilities();
+		this.mode = instructionMode(harness, caps);
+		this.step = opts.firstStep;
+		this.poseToolAddress = harness.poseToolAddress;
+		const plan = optionalCallPlan(harness, caps);
+		this.steerMethod = plan.steeringMethod;
+
+		const poseBridge = await this.bridgeFactory(mcpTransport(harness, caps), harness);
+		this.bridge = poseBridge;
+		poseBridge.setPoseHandler(dispatchPose);
+		(globals().__lhAcpBridges ??= new Set()).add(poseBridge);
+
+		const newSessionOpts: { cwd: string; mcpServers: unknown[]; systemPrompt?: ReturnType<typeof sessionSystemPrompt> } = {
 			cwd: this.cwd,
 			mcpServers: [poseBridge.mcpServer],
-		});
+		};
+		if (this.mode === "systemPrompt") {
+			newSessionOpts.systemPrompt = sessionSystemPrompt(composeAgentsMd(composeOpts));
+		}
+		const created = await this.client.newSession(newSessionOpts);
 		this.sessionId = String(created.sessionId ?? "");
-		if (!this.sessionId) throw new Error("opencode acp session/new returned no sessionId");
-		await this.client.setConfigOption(this.sessionId, "mode", "lh-teacher");
+		if (!this.sessionId) throw new Error(`${harness.id} acp session/new returned no sessionId`);
+		if (plan.configOption) {
+			await this.client.setConfigOption(this.sessionId, plan.configOption.id, plan.configOption.value);
+		}
 		(globals().__lhAcpBySessionId ??= new Map()).set(this.sessionId, this);
 		this.started = true;
 	}
@@ -150,14 +220,23 @@ export class AcpTeacherSession {
 	updateStep(history: string, step: string): void {
 		if (!this.cwd) return;
 		this.history = history;
-		fs.writeFileSync(path.join(this.cwd, "AGENTS.md"), composeAgentsMd({ history, step }));
+		this.step = step;
+		if (this.mode === "file") {
+			fs.writeFileSync(path.join(this.cwd, "AGENTS.md"), composeAgentsMd({ history, step }));
+		}
 	}
 
 	async prompt(blocks: AcpPromptBlock[]): Promise<Record<string, unknown>> {
 		if (!this.client || !this.sessionId) throw new Error("ACP session not started");
 		this.busy = true;
 		try {
-			return await this.client.prompt(this.sessionId, blocks);
+			return await this.client.prompt(this.sessionId, instructionPromptBlocks({
+				mode: this.mode,
+				history: this.history,
+				step: this.step,
+				poseToolAddress: this.poseToolAddress,
+				blocks,
+			}));
 		} finally {
 			this.busy = false;
 		}
@@ -173,7 +252,8 @@ export class AcpTeacherSession {
 
 	async steer(blocks: AcpPromptBlock[]): Promise<Record<string, unknown>> {
 		if (!this.client || !this.sessionId) throw new Error("ACP session not started");
-		return this.client.steer(this.sessionId, blocks);
+		if (!this.steerMethod) return this.prompt(blocks);
+		return this.client.steer(this.sessionId, blocks, this.steerMethod);
 	}
 
 	/** Deliver the learner's answer to the running turn via `_session/steering`,
@@ -190,6 +270,13 @@ export class AcpTeacherSession {
 	close(immediate = false): void {
 		this.client?.close(immediate);
 		this.client = undefined;
+		if (this.bridge) {
+			globals().__lhAcpBridges?.delete(this.bridge);
+			void this.bridge.close().catch((error: unknown) => {
+				console.error("[acp session] bridge close failed:", error instanceof Error ? error.name : "unknown error");
+			});
+			this.bridge = undefined;
+		}
 		if (this.sessionId) globals().__lhAcpBySessionId?.delete(this.sessionId);
 		globals().__lhAcpByChat?.delete(this.chatId);
 		this.sessionId = "";

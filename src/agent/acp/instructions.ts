@@ -2,6 +2,7 @@ import { planTreeToText, serializeForSummary } from "../../core/compaction.ts";
 import type { LhMessage } from "../../core/native-messages.ts";
 import type { PlanTree } from "../../core/contracts/plan.ts";
 import { composeInstructions } from "../teacher-agent.ts";
+import { resolveHarness } from "./harness-config.ts";
 
 export interface HistorySource {
 	messages: readonly LhMessage[];
@@ -31,9 +32,12 @@ export function buildHistoryBlock(source: HistorySource): string {
 	return parts.join("\n");
 }
 
-const POSE_CONTRACT = `## The pose_question tool (your only way to ask the learner something)
+export const CURRENT_STEP_HEADING = "## Current step (updated by the workflow before each prompt)";
 
-Call \`tools["lh-teacher-bridge"].pose_question\` with a FULL graded question:
+function poseContract(poseToolAddress: string): string {
+	return `## The pose_question tool (your only way to ask the learner something)
+
+Call \`${poseToolAddress}\` with a FULL graded question:
 - question: the question text
 - options: 2+ objects {label, value}
 - correctAnswer: the value of the correct option
@@ -49,6 +53,7 @@ Immediately after the call, END YOUR TURN. Never answer your own question. The l
 2. Teach the next reasoning step concisely in text (or pose a prediction question first).
 3. When a check is due, call pose_question exactly ONCE and stop.
 4. On the next turn, grade the learner's committed answer honestly, then continue or pose the next question.`;
+}
 
 /**
  * Root AGENTS.md for the per-chat ACP cwd. Rewritten between turns with a
@@ -62,18 +67,20 @@ export function composeAgentsMd(opts: {
 	history: string;
 	step: string;
 	enabledSegmentKeys?: Record<string, boolean>;
+	poseToolAddress?: string;
 }): string {
+	const poseToolAddress = opts.poseToolAddress ?? resolveHarness().poseToolAddress;
 	return [
 		"# LearnHarness teacher session",
 		"",
 		composeInstructions("teacher", opts.enabledSegmentKeys),
 		"",
-		POSE_CONTRACT,
+		poseContract(poseToolAddress),
 		"",
 		"## Session history supplied by the workflow (authoritative)",
 		opts.history,
 		"",
-		"## Current step (updated by the workflow before each prompt)",
+		CURRENT_STEP_HEADING,
 		opts.step.trim(),
 	].join("\n");
 }

@@ -385,7 +385,7 @@ function sessionWithFakeClient(): {
 			return Promise.resolve({ ok: true });
 		},
 	};
-	Object.assign(session, { client, sessionId: "ses_1" });
+	Object.assign(session, { client, sessionId: "ses_1", steerMethod: "_session/steering" });
 	return { session, calls, finishPrompt: () => resolvePrompt({ stopReason: "end_turn" }) };
 }
 

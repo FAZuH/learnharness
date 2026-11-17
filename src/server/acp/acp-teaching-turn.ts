@@ -11,6 +11,7 @@ import { registerTurn, rememberTurnFailure, unregisterTurn } from "../turn-runs.
 import { stores } from "../stores.ts";
 import { settlePersistTurn, TurnPersistenceError } from "../turn-service.ts";
 import { acpTurnDriver } from "../turn-driver.ts";
+import { configuredHarness } from "../teaching-driver-capability.ts";
 
 type TeachingInput = Extract<TurnInput, { type: "text" | "answer" }>;
 
@@ -78,8 +79,8 @@ export async function runAcpTeachingTurn(
 
 	const turnUsageId = crypto.randomUUID();
 	const steps: CallUsage[] = [];
-	const modelId = "opencode/acp";
 	try {
+		const modelId = configuredHarness().identity.modelId;
 		const handle = acpTurnDriver({
 			session,
 			baseMessages: asAgentMessages(merged),

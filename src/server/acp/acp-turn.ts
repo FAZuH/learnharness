@@ -3,6 +3,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import type { AcpPromptBlock } from "../../agent/acp/acp-client.ts";
 import type { AcpTeacherSession, StartOptions } from "../../agent/acp/teacher-session.ts";
+import { configuredHarness } from "../teaching-driver-capability.ts";
 import { AcpEventAdapter } from "./event-adapter.ts";
 import type { PiTurnHandle, PiTurnSubscriber, TurnWireEvent } from "../pi/ui-stream.ts";
 
@@ -79,7 +80,7 @@ export function runAcpTurn(spec: AcpTurnSpec): PiTurnHandle {
 					session.cancel();
 					settle();
 				},
-			});
+			}, configuredHarness());
 			session.onUpdate((update) => adapter?.pushUpdate(update));
 			session.setPoseHandler((call) => adapter?.onPose(call));
 			if (!session.isStarted()) await session.start(spec.startOpts ?? {

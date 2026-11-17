@@ -7,9 +7,43 @@ export interface AcpTextBlock {
 
 export type AcpPromptBlock = AcpTextBlock | Record<string, unknown>;
 
+export interface AcpSystemPrompt {
+	mode: "append" | "override" | (string & {});
+	content: AcpTextBlock[];
+}
+
 export interface AcpUpdate {
 	sessionUpdate: string;
 	[key: string]: unknown;
+}
+
+export interface AcpAgentCapabilities {
+	readonly protocolVersion: number;
+	readonly agentCapabilities: Record<string, unknown>;
+	readonly hasConfigOptions: boolean;
+	supportsMethod(method: string): boolean;
+	supportsSystemPrompt(): boolean;
+	supportsHttpMcp(): boolean;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value)
+		? value as Record<string, unknown>
+		: {};
+}
+
+function advertisedMethods(result: Record<string, unknown>, caps: Record<string, unknown>): ReadonlySet<string> | undefined {
+	const raw = result.methods ?? caps.methods ?? asRecord(caps._meta).methods ?? asRecord(result._meta).methods;
+	if (!Array.isArray(raw)) return undefined;
+	return new Set(raw.filter((method): method is string => typeof method === "string"));
+}
+
+function configOptionsAdvertised(result: Record<string, unknown>, caps: Record<string, unknown>): boolean {
+	const raw = result.configOptions ?? caps.configOptions ?? asRecord(caps._meta).configOptions ?? asRecord(result._meta).configOptions;
+	if (raw === undefined || raw === null) return true;
+	if (typeof raw === "boolean") return raw;
+	if (Array.isArray(raw)) return raw.length > 0;
+	return Object.keys(asRecord(raw)).length > 0;
 }
 
 interface RpcResponse {
@@ -64,6 +98,7 @@ export class AcpClient {
 	private nextId = 1;
 	private readonly pending = new Map<number, { resolve(v: Record<string, unknown>): void; reject(e: Error): void }>();
 	private updateHandler: (update: AcpUpdate, sessionId: string) => void = () => {};
+	private initResult?: Record<string, unknown>;
 	private closed = false;
 	private exited = false;
 
@@ -72,10 +107,11 @@ export class AcpClient {
 		env?: Record<string, string | undefined>;
 		onStderr?: (line: string) => void;
 		command?: string;
+		args?: string[];
 		spawn?: typeof spawn;
 	}) {
 		const spawnFn = opts.spawn ?? spawn;
-		this.proc = spawnFn(opts.command ?? "opencode", ["acp"], {
+		this.proc = spawnFn(opts.command ?? "opencode", opts.args ?? ["acp"], {
 			cwd: opts.cwd,
 			env: acpChildEnv(opts.env) as NodeJS.ProcessEnv,
 			stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
@@ -90,7 +126,7 @@ export class AcpClient {
 		if (this.exited) return;
 		this.exited = true;
 		this.closed = true;
-		const err = reason ?? new Error("opencode acp process exited");
+		const err = reason ?? new Error("acp process exited");
 		for (const p of this.pending.values()) p.reject(err);
 		this.pending.clear();
 	}
@@ -139,20 +175,19 @@ export class AcpClient {
 	}
 
 	private async answerServerRequest(msg: RpcNotification & { id: number }): Promise<void> {
-		let result: Record<string, unknown> = {};
-		try {
-			if (msg.method === "session/request_permission") {
-				const options = ((msg.params?.options ?? []) as Array<{ optionId?: string; kind?: string }>);
-				const pick = options.find((o) => o.optionId === "allow_once") ?? options.find((o) => o.kind === "allow_once") ?? options[0];
-				result = { outcome: { outcome: "selected", optionId: pick?.optionId ?? "allow_once" } };
-			} else if (msg.method === "elicitation/create") {
-				result = { action: "decline" };
-			}
+		if (msg.method === "session/request_permission") {
+			const options = (Array.isArray(msg.params?.options) ? msg.params.options : []) as Array<{ optionId?: string; kind?: string }>;
+			const pick = options.find((option) => option.kind === "allow_once" && option.optionId)
+				?? options.find((option) => option.optionId);
+			const result = { outcome: { outcome: "selected", optionId: pick?.optionId ?? "allow_once" } };
 			this.sendRaw({ jsonrpc: "2.0", id: msg.id, result });
-		} catch {
-			result = { action: "decline" };
-			this.sendRaw({ jsonrpc: "2.0", id: msg.id, result });
+			return;
 		}
+		if (msg.method === "elicitation/create") {
+			this.sendRaw({ jsonrpc: "2.0", id: msg.id, result: { action: "decline" } });
+			return;
+		}
+		this.sendRaw({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
 	}
 
 	private sendRaw(obj: unknown): void {
@@ -181,18 +216,37 @@ export class AcpClient {
 			protocolVersion: 1,
 			clientCapabilities: CLIENT_CAPABILITIES,
 			clientInfo: { name: "learnharness-acp", version: "0.1.0" },
+		}).then((result) => {
+			this.initResult = result;
+			return result;
 		});
 	}
 
-	newSession(opts: { cwd: string; mcpServers: unknown[] }): Promise<Record<string, unknown>> {
-		return this.request("session/new", {
-			cwd: opts.cwd,
-			mcpServers: opts.mcpServers,
-			autoloadCommands: false,
-		});
+	capabilities(): AcpAgentCapabilities {
+		const result = asRecord(this.initResult);
+		const agentCapabilities = asRecord(result.agentCapabilities);
+		const methods = advertisedMethods(result, agentCapabilities);
+		return {
+			protocolVersion: typeof result.protocolVersion === "number" ? result.protocolVersion : 0,
+			agentCapabilities,
+			hasConfigOptions: configOptionsAdvertised(result, agentCapabilities),
+			supportsMethod: (method) => methods === undefined ? true : methods.has(method),
+			supportsSystemPrompt: () => {
+				const advertised = asRecord(agentCapabilities.sessionCapabilities).systemPrompt;
+				return advertised !== null && typeof advertised === "object" && !Array.isArray(advertised);
+			},
+			supportsHttpMcp: () => asRecord(agentCapabilities.mcpCapabilities).http === true,
+		};
+	}
+
+	newSession(opts: { cwd: string; mcpServers: unknown[]; systemPrompt?: AcpSystemPrompt }): Promise<Record<string, unknown>> {
+		const params: Record<string, unknown> = { cwd: opts.cwd, mcpServers: opts.mcpServers };
+		if (opts.systemPrompt) params.systemPrompt = opts.systemPrompt;
+		return this.request("session/new", params);
 	}
 
 	setConfigOption(sessionId: string, configId: string, value: string): Promise<Record<string, unknown>> {
+		if (!this.capabilities().hasConfigOptions) return Promise.resolve({});
 		return this.request("session/set_config_option", { sessionId, configId, value });
 	}
 
@@ -200,8 +254,9 @@ export class AcpClient {
 		return this.request("session/prompt", { sessionId, prompt: blocks });
 	}
 
-	steer(sessionId: string, blocks: AcpPromptBlock[]): Promise<Record<string, unknown>> {
-		return this.request("_session/steering", { sessionId, prompt: blocks });
+	steer(sessionId: string, blocks: AcpPromptBlock[], method = "_session/steering"): Promise<Record<string, unknown>> {
+		if (!this.capabilities().supportsMethod(method)) return Promise.resolve({});
+		return this.request(method, { sessionId, prompt: blocks });
 	}
 
 	cancel(sessionId: string): void {
@@ -213,7 +268,7 @@ export class AcpClient {
 	close(immediate = false): void {
 		if (this.closed) return;
 		this.closed = true;
-		const err = new Error("opencode acp client closed");
+		const err = new Error("acp client closed");
 		for (const p of this.pending.values()) p.reject(err);
 		this.pending.clear();
 		try { this.proc.stdin.end(); } catch { /* already gone */ }
