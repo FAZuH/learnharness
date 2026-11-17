@@ -251,6 +251,7 @@ export interface ModelCatalogResponse {
     rolePins: RolePins;
     slots: SlotPins;
     providers: CatalogProvider[];
+    teachingDriver?: "acp" | "pi";
 }
 ```
 
@@ -263,6 +264,7 @@ export interface ModelCatalogResponse {
 - [rolePins](#modelcatalogresponse-rolepins)
 - [slots](#modelcatalogresponse-slots)
 - [providers](#modelcatalogresponse-providers)
+- [teachingDriver](#modelcatalogresponse-teachingdriver)
 
 ### ModelCatalogResponse models
 
@@ -305,6 +307,16 @@ provider has currently selectable models; inspect models and keyPresent.
 
 ```ts
 providers: CatalogProvider[];
+```
+
+### ModelCatalogResponse teachingDriver
+
+The env-driven default teaching driver. ACP teaching runs on OpenCode,
+which owns model and billing, so the composer drops LH model/key setup
+gates for those sends. Optional: a payload without it keeps the gate.
+
+```ts
+teachingDriver?: "acp" | "pi";
 ```
 
 ## RolePins

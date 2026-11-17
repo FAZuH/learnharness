@@ -11,7 +11,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { SidebarToggle } from "@/components/sidebar";
 import { SetupDialog } from "@/components/setup-dialog";
-import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill } from "@/components/setup-cta";
+import { useModelSetup, selectedModelUnavailable, openModelPicker, ZeroKeysPill, skipModelSetupGate, OpenCodeModelLabel } from "@/components/setup-cta";
 import { StatsBar } from "@/components/stats-bar";
 import { ChainTableOverlay } from "@/components/chain-table.tsx";
 import { ComposerActions, NodePickerControl } from "@/components/composer-actions";
@@ -289,11 +289,13 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 	// the learner sends the draft themselves.
 	const { catalog, configured, zeroKeys } = useModelSetup(initialConfigured);
 	const [setupOpen, setSetupOpen] = useState(false);
+	// ACP teaching runs on OpenCode (owns model + billing): no LH setup gate.
+	const acpTeaching = skipModelSetupGate(catalog, mode !== "practice");
 
 	const send = useCallback(() => {
 		const draft = textRef.current.trim();
 		if (!draft || startingRef.current) return;
-		if (!configured) {
+		if (!configured && !acpTeaching) {
 			setSetupOpen(true);
 			return;
 		}
@@ -302,13 +304,14 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 		// send would otherwise leave an orphan error-shell chat in the
 		// sidebar. Zero providers opens connection setup; an unavailable
 		// selection with another provider opens the ordinary Strong picker.
-		// The server's admission gate remains the belt.
-		if (zeroKeys) {
+		// The server's admission gate remains the belt. ACP teaching skips
+		// these: OpenCode owns the model, no LH key is needed.
+		if (zeroKeys && !acpTeaching) {
 			setSetupOpen(true);
 			return;
 		}
 		const strong = catalog?.slots.strong?.model;
-		if (selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
+		if (!acpTeaching && selectedModelUnavailable(catalog, strong ? `${strong.provider}:${strong.id}` : undefined)) {
 			openModelPicker();
 			return; // The learner replaces it explicitly, then sends again.
 		}
@@ -326,7 +329,7 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 				setBusy(false);
 				setStartError(true);
 			});
-	}, [router, configured, zeroKeys, catalog, mode]);
+	}, [router, configured, zeroKeys, catalog, mode, acpTeaching]);
 
 	return (
 		<>
@@ -366,7 +369,9 @@ export function NewSession({ initialConfigured, mode = "teach" }: { initialConfi
 					/>
 				}
 				setupCta={
-					zeroKeys ? (
+					acpTeaching ? (
+						<OpenCodeModelLabel />
+					) : zeroKeys ? (
 						<ZeroKeysPill inline onOpen={() => setSetupOpen(true)} />
 					) : (
 						!configured && (
