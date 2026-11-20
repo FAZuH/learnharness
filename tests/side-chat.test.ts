@@ -552,7 +552,7 @@ describe("side chat service", () => {
 });
 
 describe("side chat provider routing", () => {
-	it("carries the chat id as the provider session so OpenCode Go can route the answer", async () => {
+	it("namespaces the provider session so OpenCode Go can route the answer", async () => {
 		const faux = createFauxCore({});
 		faux.appendResponses([() => fauxAssistantMessage("Short answer.")]);
 		let seen: string | undefined;
@@ -567,6 +567,7 @@ describe("side chat provider routing", () => {
 		const anchor: SideChatAnchor = { messageId: prose.id, partId: `${prose.id}-t0`, blockIndex: 0, blockText: "A paragraph the learner selects." };
 		const lines = await readAll(await service.ask(chat.id, { anchor, text: "why?", quotes: [] }));
 		assert.equal(lines.at(-1)!.type, "done");
-		assert.equal(seen, chat.id);
+		const thread = chatStore.getChat(chat.id)!.sideChats![0]!;
+		assert.equal(seen, `side_${chat.id}_${thread.id}`);
 	});
 });
