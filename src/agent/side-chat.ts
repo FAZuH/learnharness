@@ -91,6 +91,8 @@ export async function streamSideAnswer(opts: {
 	onText?: (text: string) => void;
 	/** Existing opt-in diagnostic identity, NOT a reusable provider session. */
 	chatId?: string;
+	/** Provider routing session for models that require one (OpenCode Go). */
+	sessionId?: string;
 	runId?: string;
 }): Promise<SideAnswerResult> {
 	const now = Date.now();
@@ -115,7 +117,10 @@ export async function streamSideAnswer(opts: {
 	// OpenCode Go rejects requests without `x-opencode-session`; pi-ai derives
 	// it from this option. Claude Code treats it as a live process to resume,
 	// which a side question must never do.
-	const sessionId = opts.chatId && opts.engine.model.provider !== CLAUDE_CODE_PROVIDER ? opts.chatId : undefined;
+	const sessionId =
+		opts.engine.model.provider === CLAUDE_CODE_PROVIDER
+			? undefined
+			: (opts.sessionId ?? opts.chatId);
 	try {
 		const stream = backgroundCaptureStream(opts.engine.streamFn, capture)(opts.engine.model, normalizeContext({ systemPrompt: opts.instructions, messages, tools: [] }), {
 			signal: opts.signal,
