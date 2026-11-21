@@ -759,7 +759,8 @@ describe("visual maker (fake model + fake headless)", () => {
 		]);
 		const result = await runVisualMaker({ brief: "b" }, { engine: model, headless });
 		assert.equal(result.svg, "");
-		assert.match(result.notes ?? "", /^FAILED: rendering the final SVG failed — XML parse error/);
+		assert.match(result.notes ?? "", /FAILED: rendering the final SVG failed — XML parse error/);
+		assert.match(result.notes ?? "", /Gave up after 3 attempts/);
 		assert.equal(headless.svgRenders.length, 1);
 	});
 
