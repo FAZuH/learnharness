@@ -521,7 +521,8 @@ describe("visual maker with a PDF page (fake model + fake source)", () => {
 		const { engine } = scripted([fauxAssistantMessage([fauxText("The page shows only a title slide; no circuit diagram is on it.")])]);
 		const result = await runVisualMaker({ brief: "The circuit diagram.", pdf: source }, { engine, headless: fakeHeadless() });
 		assert.equal(result.svg, "");
-		assert.match(result.notes ?? "", /^FAILED: the maker never wrote an SVG\. \(The page shows only a title slide/);
+		assert.match(result.notes ?? "", /FAILED: the maker never wrote an SVG\. \(The page shows only a title slide/);
+		assert.match(result.notes ?? "", /Gave up after 3 attempts/);
 	});
 
 	it("crop_page exists only in PDF mode", () => {
