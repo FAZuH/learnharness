@@ -1,0 +1,102 @@
+import { planTreeToText, serializeForSummary } from "../../core/compaction.ts";
+import type { LhMessage } from "../../core/native-messages.ts";
+import type { PlanTree } from "../../core/contracts/plan.ts";
+import { composeInstructions } from "../teacher-agent.ts";
+
+export interface HistorySource {
+	messages: readonly LhMessage[];
+	tree?: PlanTree;
+	kind?: string;
+}
+
+/**
+ * Pre-compacted history string. The plan calls for
+ * serializeForSummary + planTreeToText + buildCompactionPrompt; the latter is
+ * a summarizer INSTRUCTION, not a history payload, so using it verbatim here
+ * would feed the teacher a prompt about how to summarize instead of the
+ * transcript. We keep its section discipline (learner understanding, arc,
+ * plan tree, current moment) with the serialized transcript as the body.
+ * Compaction scheduling stays the workflow's job; this slice only formats.
+ */
+export function buildHistoryBlock(source: HistorySource): string {
+	const transcript = serializeForSummary(source.messages).trim();
+	const tree = planTreeToText(source.tree, source.messages);
+	const parts = [
+		"## Prior session history (compacted by the workflow)",
+		transcript.length > 0 ? transcript : "(no prior turns)",
+		"",
+		"## Plan dependency tree",
+		tree ?? "No plan tree exists in this session.",
+	];
+	return parts.join("\n");
+}
+
+const POSE_CONTRACT = `## The pose_question tool (your only way to ask the learner something)
+
+Call \`tools["lh-teacher-bridge"].pose_question\` with a FULL graded question:
+- question: the question text
+- options: 2+ objects {label, value}
+- correctAnswer: the value of the correct option
+- explanation: revealed after the learner answers
+- type: "predict" | "check"
+- nodeId: short stable slug for the topic
+
+Immediately after the call, END YOUR TURN. Never answer your own question. The learner answers in the app; their answer arrives in your next turn.
+
+## Teaching loop
+
+1. Read the compacted history and the current step below.
+2. Teach the next reasoning step concisely in text (or pose a prediction question first).
+3. When a check is due, call pose_question exactly ONCE and stop.
+4. On the next turn, grade the learner's committed answer honestly, then continue or pose the next question.`;
+
+/**
+ * Root AGENTS.md for the per-chat ACP cwd. Rewritten between turns with a new
+ * "current step" section so OpenCode's upward-discovery instruction update
+ * delivers it before the next request (D2). The pedagogy prompt comes from
+ * the same composeInstructions source as the pi teacher.
+ */
+export function composeAgentsMd(opts: {
+	history: string;
+	step: string;
+	enabledSegmentKeys?: Record<string, boolean>;
+}): string {
+	return [
+		"# LearnHarness teacher session",
+		"",
+		composeInstructions("teacher", opts.enabledSegmentKeys),
+		"",
+		POSE_CONTRACT,
+		"",
+		"## Session history supplied by the workflow (authoritative)",
+		opts.history,
+		"",
+		"## Current step (updated by the workflow before each prompt)",
+		opts.step.trim(),
+	].join("\n");
+}
+
+/** Restricted primary agent. Targeted denies keep pose_question callable:
+ * a blanket `action:"*" effect:deny` removes MCP tools (spike C). */
+export const RESTRICTED_AGENT_MD = `---
+description: Restricted teaching agent for the LearnHarness PoC
+mode: primary
+permissions:
+  - action: shell
+    resource: "*"
+    effect: deny
+  - action: edit
+    resource: "*"
+    effect: deny
+  - action: subagent
+    resource: "*"
+    effect: deny
+  - action: webfetch
+    resource: "*"
+    effect: deny
+  - action: websearch
+    resource: "*"
+    effect: deny
+---
+
+You are the LearnHarness teacher. Follow the root AGENTS.md exactly. Use only your own knowledge and the pose_question tool. Never run shell commands, edit files, fetch the web, or spawn subagents.`;
