@@ -33,7 +33,7 @@ import {
 	type ReactNode,
 	type RefObject,
 } from "react";
-import { BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, PlugIcon, PuzzleIcon, SettingsIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
+import { BlocksIcon, BotIcon, KeyIcon, KeyboardIcon, PaletteIcon, SettingsIcon, WaypointsIcon, type LucideIcon } from "lucide-react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers, type CloseOutcome } from "@/components/interaction-layers";
 import {
@@ -54,7 +54,7 @@ import { KeysSection } from "./keys-section.tsx";
 import { Hint } from "@/components/ui/hint";
 import { AppearanceSection, GraphSection } from "./appearance-section.tsx";
 import { KeyboardSection } from "./keyboard-section.tsx";
-import { PluginsSection } from "./plugins-section.tsx";
+import { ExtensionsSettingsPage, type ExtensionsTab } from "./extensions-settings-page.tsx";
 import { PluginSettingsPage } from "./plugin-settings-page.tsx";
 import { usePlugins } from "@/components/plugins";
 import { ChatGPTUIProvider } from "./chatgpt-connection.tsx";
@@ -68,6 +68,7 @@ const SECTIONS = [
 	{ id: "agent", label: "Agent", icon: BotIcon },
 	{ id: "appearance", label: "Appearance", icon: PaletteIcon },
 	{ id: "graph", label: "Graph", icon: WaypointsIcon },
+	{ id: "extensions", label: "Extensions", icon: BlocksIcon },
 	{ id: "keyboard", label: "Keyboard", icon: KeyboardIcon, hint: "Stored on this device" },
 	{ id: "general", label: "General", icon: SettingsIcon },
 ] as const;
@@ -236,30 +237,38 @@ export function SettingsDialogBody({
 		};
 	}, []);
 	const [active, setActive] = useState<SectionId>(initialSection);
-	// A deep-link fired while the dialog is ALREADY open (first exercised by
-	// the wave-6 embedding picker's "Add a provider key first…" link — the
-	// picker itself died with wave 7, the mechanism is general) changes
-	// initialSection under our feet — follow it, or the link silently does
-	// nothing.
+	const [extensionsTab, setExtensionsTab] = useState<ExtensionsTab>("mcps");
+	const [pluginOrigin, setPluginOrigin] = useState<"core" | "community">("community");
+	// A deep-link fired while the dialog is ALREADY open changes initialSection
+	// under our feet. Follow it, or the link silently does nothing. The old
+	// "plugins" and "core-plugins" destinations now land on Extensions → Plugins.
 	useEffect(() => {
-		setActive(initialSection);
+		if (initialSection === "plugins" || initialSection === "core-plugins") {
+			setActive("extensions");
+			setExtensionsTab("plugins");
+			setPluginOrigin(initialSection === "core-plugins" ? "core" : "community");
+		} else {
+			setActive(initialSection);
+		}
 	}, [initialSection, navigationRequest]);
 
 	const enabledPlugins = snapshot.plugins.filter(plugin => plugin.info.enabled);
 	const activePluginId = active.startsWith("plugin:") ? active.slice("plugin:".length) : null;
 	const activePlugin = enabledPlugins.find(plugin => plugin.info.id === activePluginId);
 	// Keep a deep link pending while discovery loads. Once discovery settles,
-	// disabled/uninstalled destinations return to management, never stale DOM.
+	// an unknown plugin returns to Extensions → Plugins, never stale DOM.
 	const missingPlugin = activePluginId !== null && !activePlugin && !snapshot.loading;
-	const management = snapshot.plugins.find(plugin => plugin.info.id === activePluginId)?.info.origin === "core" ? "core-plugins" : "plugins";
+	const missingPluginOrigin = snapshot.plugins.find(plugin => plugin.info.id === activePluginId)?.info.origin;
 	useEffect(() => {
-		if (missingPlugin) setActive(management);
-	}, [missingPlugin, management]);
-	const selected = missingPlugin ? management : active;
+		if (missingPlugin) {
+			setActive("extensions");
+			setExtensionsTab("plugins");
+			setPluginOrigin(missingPluginOrigin === "core" ? "core" : "community");
+		}
+	}, [missingPlugin, missingPluginOrigin]);
+	const selected: SectionId = missingPlugin || active === "plugins" || active === "core-plugins" ? "extensions" : active;
 	const navSections: { id: SectionId; label: string; icon?: LucideIcon }[] = [
 		...SECTIONS,
-		{ id: "core-plugins", label: "Core plugins", icon: PlugIcon },
-		{ id: "plugins", label: "Community plugins", icon: PuzzleIcon },
 		...enabledPlugins.map(plugin => ({ id: `plugin:${plugin.info.id}` as const, label: plugin.info.manifest?.name ?? plugin.info.id })),
 	];
 
@@ -446,7 +455,6 @@ export function SettingsDialogBody({
 								{s.icon && <s.icon aria-hidden="true" focusable="false" className="size-3.5 shrink-0" />}
 								<span className="min-w-0">{s.label}</span>
 							</button>
-							{s.id === "plugins" && <hr className="my-2 border-border" />}
 						</div>
 					))}
 				</nav>
@@ -462,7 +470,7 @@ export function SettingsDialogBody({
 					className="min-w-0 flex-1 overflow-y-auto"
 					data-testid="settings-content"
 				>
-					{error && !activePluginId && selected !== "plugins" && selected !== "core-plugins" && (
+					{error && !activePluginId && selected !== "extensions" && (
 						<p
 							role="alert"
 							className="m-4 rounded-sm border border-error/40 px-3 py-2 text-xs text-error"
@@ -471,8 +479,18 @@ export function SettingsDialogBody({
 							{error}
 						</p>
 					)}
-					{selected === "plugins" || selected === "core-plugins" ? <PluginsSection origin={selected === "core-plugins" ? "core" : "community"} onOpenSettings={pluginId => setActive(`plugin:${pluginId}`)} />
-						: activePlugin ? <PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
+					{selected === "extensions" ? <ExtensionsSettingsPage tab={extensionsTab}
+						onTabChange={tab => { setActive("extensions"); setExtensionsTab(tab); }}
+						pluginOrigin={pluginOrigin} onPluginOriginChange={setPluginOrigin}
+						onOpenPlugin={pluginId => setActive(`plugin:${pluginId}`)} />
+						: activePlugin ? <div>
+							<button type="button" data-testid="plugin-settings-back"
+								className="px-6 pt-4 font-ui text-xs text-muted-foreground hover:text-foreground"
+								onClick={() => { setActive("extensions"); setExtensionsTab("plugins"); }}>
+								← Extensions · Plugins
+							</button>
+							<PluginSettingsPage key={`${activePlugin.info.id}/${activePlugin.info.revision}`} plugin={activePlugin} />
+						</div>
 							: activePluginId !== null ? <p role="status" className="px-6 py-5 text-xs text-muted-foreground">Loading plugins…</p>
 								: record === undefined ? (
 						<p className="px-6 py-5 text-xs text-muted-foreground/70">
