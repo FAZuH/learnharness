@@ -77,6 +77,10 @@ import {
 } from "../core/input-events.ts";
 import { steerDelivered } from "../core/contracts.ts";
 import type {CallUsage} from "../core/contracts.ts";
+import { runAcpTurn } from "./acp/acp-turn.ts";
+import { getSession } from "../agent/acp/teacher-session.ts";
+import { buildHistoryBlock } from "../agent/acp/instructions.ts";
+import { compactAnswerForModel } from "../core/question-core.ts";
 
 /**
  * One chat turn over the server-owned native record. Framework-free (plain
@@ -207,6 +211,109 @@ export async function handleChatRequest(
 }
 
 /**
+ * The ACP teaching slice: one learner input event -> write-ahead native
+ * append -> one OpenCode ACP turn -> the SAME settlement as a pi turn. The LH
+ * record stays authoritative; the ACP session is a cache keyed by chatId.
+ * Provider/model/key gates are intentionally absent: OpenCode owns the model
+ * and billing in this PoC.
+ */
+async function handleAcpTeachingTurn(
+	chatId: string,
+	input: Extract<TurnInput, { type: "text" | "answer" }>,
+	record: NonNullable<ReturnType<typeof stores.chatStore.getChat>>,
+): Promise<Response> {
+	let appends;
+	try {
+		appends = inputAppends(record, input);
+	} catch (err) {
+		if (err instanceof ChatInputError) return Response.json({ error: err.message }, { status: 400 });
+		throw err;
+	}
+	if (!beginTurn(chatId)) {
+		return Response.json({ error: "A turn is already running for this session" }, { status: 409 });
+	}
+	let turnClaimed = true;
+	const release = () => { endTurn(chatId); unregisterTurn(chatId); };
+	const merged = [...record.messages, ...appends];
+	try {
+		stores.chatStore.saveMessages(chatId, merged);
+	} catch (err) {
+		console.error(`[chat ${chatId}] ACP write-ahead persist failed:`, err);
+		release();
+		return new Response("Your input could not be saved. Please try again.", { status: 500 });
+	}
+
+	const history = buildHistoryBlock({ ...record, messages: merged });
+	const session = getSession(chatId, history);
+	const step = input.type === "answer"
+		? `The learner answered your last question. Their answer (graded tool result):\n${JSON.stringify(
+				(appends[0] as { details?: unknown })?.details
+					? compactAnswerForModel((appends[0] as { details: Parameters<typeof compactAnswerForModel>[0] }).details)
+					: {},
+			)}\n\nGrade it against the answer you committed, then continue the lesson. Pose the next question with pose_question when a check is due.`
+		: `New learner message: ${JSON.stringify(input.text || "(empty)")}.\nTeach the next reasoning step. Pose a question with pose_question when a check is due.`;
+
+	const promptBlocks = input.type === "answer"
+		? [{ type: "text", text: "The learner answered your question. Continue the lesson." }]
+		: [{ type: "text", text: input.text || "(continue)" }];
+
+	const turnUsageId = crypto.randomUUID();
+	const steps: CallUsage[] = [];
+	const modelId = "opencode/acp";
+	try {
+		const handle = runAcpTurn({
+			session,
+			startOpts: { chatId, history, firstStep: step },
+			step,
+			promptBlocks,
+			onError: (error) => {
+				console.error(`[chat ${chatId}] ACP turn error:`, error);
+				return "An error occurred.";
+			},
+			onSettleError: (error) => error instanceof TurnPersistenceError ? error.message : "An error occurred.",
+			onSettleFailure: (error, reportedErrorText) => {
+				rememberTurnFailure(chatId, reportedErrorText ?? "Failed to settle the turn");
+				release();
+			},
+			onUsage: (usage) => {
+				steps.push({
+					inputTokens: usage.input,
+					outputTokens: usage.output,
+					cacheReadTokens: usage.cacheRead,
+					cacheWriteTokens: usage.cacheWrite,
+					cacheWrite1hTokens: usage.cacheWrite1h ?? 0,
+					reasoningTokens: usage.reasoning ?? 0,
+				});
+			},
+			onFinish: (turnMessages, isAborted) => {
+				// The ACP adapter returns ONLY the turn's new messages (the
+				// write-ahead record already holds the input), so the base
+				// count is 0, unlike runPiTurn's full-state slice.
+				const stamped = persistTurn(stores.chatStore, chatId, 0, turnMessages, isAborted);
+				const response = stamped.find((m) => (m as { role?: string }).role === "assistant");
+				if (response && steps.length > 0) {
+					stores.chatStore.appendTurnUsage(chatId, {
+						id: turnUsageId,
+						messageId: response.id,
+						at: new Date().toISOString(),
+						model: modelId,
+						steps,
+					});
+				}
+				release();
+			},
+		});
+		registerTurn(chatId, handle);
+		turnClaimed = false;
+		return Response.json({ ok: true });
+	} catch (err) {
+		console.error(`[chat ${chatId}] ACP turn failed to start:`, err);
+		if (turnClaimed) release();
+		return Response.json({ error: "Failed to start the turn" }, { status: 500 });
+	}
+}
+
+/**
  * The turn composition: one input event → native record appends → one
  * agent turn as a background object. Also the wake pipeline's entry
  * (TurnInput's steer kind appends the marker under the same claim).
@@ -223,6 +330,17 @@ export async function handleChatInput(
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
 	}
 	let record = initialRecord;
+
+	// ACP TEACHING SLICE (PoC branch): teaching turns run on OpenCode over ACP,
+	// not pi. The buildAgent factory is the test seam and NODE_ENV=test keeps
+	// the existing suite on pi; every real teaching request takes this path.
+	// Practice, steers, jobs and native providers stay on the legacy path.
+	if (
+		!buildAgent && process.env.NODE_ENV !== "test" && record.kind !== "practice" &&
+		(input.type === "text" || input.type === "answer")
+	) {
+		return await handleAcpTeachingTurn(chatId, input as { type: "text" | "answer" } & typeof input, record);
+	}
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
