@@ -62,6 +62,9 @@ export { createPluginDocumentRoute } from "./plugin-transport.ts";
 export { pluginProblemAvailabilityOf, type ProblemTypeResolver } from "./plugin-problems.ts";
 export { pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, preparePluginQuestionDismissal, type QuestionTypeResolver } from "./plugin-questions.ts";
 export { claudeCodeInstallationResponse } from "./claude-code.ts";
+// External MCP servers: the manager owns connections, the store owns secrets.
+export { mcpManager } from "./mcp/manager.ts";
+export { readMcpConfig, writeMcpConfig, redactedConfig, sanitizeMcpError, McpConfigError, MCP_MASK, type McpConfig, type McpRenames } from "./mcp/config.ts";
 // The custom endpoint module (registers into piModels() + probes for models).
 // No import side effects; the boot sync lives in stores.ts.
 export * from "./custom-provider.ts";

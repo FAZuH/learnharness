@@ -137,6 +137,9 @@ export interface AgentBuildOptions {
 		questionTypes?: readonly NativePluginQuestionContribution[];
 		problemTypes?: readonly NativePluginProblemContribution[];
 	};
+	/** Server-owned per-turn MCP tool resolver. Additive only; explicit tools
+	 *  bypass it. Receives builtin + plugin names to avoid when naming tools. */
+	mcpToolResolver?: (reservedToolNames: readonly string[]) => readonly AgentTool<any>[];
 	/** The resolved per-user tool toggles (core/pending EnabledTools — the
 	 *  2026-09-19 P2 bridge: Platform's chat-handler passes
 	 *  effective.agent.tools; the factories drop any tool explicitly false.
@@ -229,6 +232,9 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 	const contributions = opts.tools === undefined && opts.chatId && opts.pluginContributions
 		? opts.pluginContributions({ chatId: opts.chatId, agent: kind }, [...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name)])
 		: undefined;
+	const mcpContributions = opts.tools === undefined && opts.chatId && opts.mcpToolResolver
+		? opts.mcpToolResolver([...CONVERSATION_TOOL_NAMES, ...builtinTools.map(tool => tool.name), ...(contributions?.tools.map(tool => tool.name) ?? [])])
+		: [];
 	const questionLedger = contributions?.questionTypes?.length && opts.chatId
 		? new PluginQuestionLedger(contributions.questionTypes, opts.chatId, nodeExists) : undefined;
 	const problemTools = kind === "practice" && practice && opts.chatId
@@ -259,7 +265,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
 			systemPrompt,
 			model: engine.model,
 			thinkingLevel: engine.level,
-			tools: contributions ? [...builtinTools, ...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : builtinTools,
+			tools: [...builtinTools, ...(contributions ? [...contributions.tools, ...(questionLedger?.tools ?? []), ...problemTools] : []), ...mcpContributions],
 			messages: opts.messages ?? [],
 		},
 		streamFn: engine.streamFn,
@@ -371,7 +377,7 @@ function baseAgentOptions(kind: AgentKind, opts: AgentBuildOptions, tools: Agent
  * handler keys teacher construction on.
  */
 export function createProberAgent(ctx: ProberToolContext, opts: AgentBuildOptions = {}) {
-	return baseAgentOptions("prober", opts, Object.values(createProberTools(ctx, opts.toolToggles)));
+	return baseAgentOptions("prober", { ...opts, mcpToolResolver: undefined }, Object.values(createProberTools(ctx, opts.toolToggles)));
 }
 
 /**

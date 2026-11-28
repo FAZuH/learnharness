@@ -118,6 +118,13 @@ export const GRAPH_FORMAT_FILE = path.join(/* turbopackIgnore: true */ PATHS.gra
 export const SETTINGS_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "settings.json");
 
 /**
+ * External MCP server definitions. Like settings.json this lives at the
+ * LH_DATA_DIR seam, but it is a SEPARATE file because it holds secret env
+ * vars and HTTP headers: mode 0600, never served raw by /api/settings.
+ */
+export const MCP_CONFIG_FILE = path.join(/* turbopackIgnore: true */ DATA_ROOT, "mcp.json");
+
+/**
  * User prompt-override files (settings-storage wave, 2026-09-19): the
  * per-segment system-prompt overrides mirroring the SOURCE layout
  * (src/agent/prompts/) — the shared base as prompts/system-prompt.md,

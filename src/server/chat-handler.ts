@@ -34,6 +34,8 @@ import { collectToolCallIds } from "./pi/call-ids.ts";
 import { providerEventNote } from "../agent/provider-events.ts";
 import { effectiveSettings, stores } from "./stores.ts";
 import { getPluginAgentContributions, getPluginHost } from "./plugins.ts";
+import { mcpManager } from "./mcp/manager.ts";
+import { toolsForTurn } from "./mcp/tools.ts";
 import { preparePluginQuestionSubmission, reconcilePluginQuestionCompatibility, type QuestionTypeResolver } from "./plugin-questions.ts";
 import { searchAvailable, searchProvider } from "./search.ts";
 import { prepareSubmissionImages, prepareSubmissionImageChannels, prepareProblemSubmissionImageChannels, submissionImagePolicyKey } from "./submission-images.ts";
@@ -428,11 +430,19 @@ export async function handleChatInput(
 		chatId,
 	);
 	let pluginContributions: AgentBuildOptions["pluginContributions"];
+	let mcpToolResolver: AgentBuildOptions["mcpToolResolver"];
 	if (!buildAgent) {
 		try { pluginContributions = await getPluginAgentContributions(); }
 		catch (error) {
 			// Plugin startup failures must not make the native lesson unusable.
 			console.error("[plugins] Agent contributions unavailable:", error);
+		}
+		try {
+			await mcpManager.warm();
+			mcpToolResolver = names => toolsForTurn({ reservedNames: names });
+		} catch (error) {
+			// A broken MCP server must never make the native lesson unusable.
+			console.error("[mcp] Agent tools unavailable:", error);
 		}
 	}
 	const compactedRecord = stores.chatStore.getChat(chatId);
@@ -726,13 +736,16 @@ export async function handleChatInput(
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
 	};
+	// MCP tools are for teaching and practice only. The prober gets agentOpts
+	// without the resolver so it cannot call external servers during a probe.
+	const mcpAgentOpts: AgentBuildOptions = { ...agentOpts, mcpToolResolver };
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
 	// split, no plan/question/job tools; the whole registry is
 	// problem + conclude. buildAgent stays honored (the test seam is
 	// uniform across kinds).
 	const constructed: TeachingAgent = buildAgent
-		? buildAgent({ ...agentOpts, teaching })
+		? buildAgent({ ...mcpAgentOpts, teaching })
 		: record.kind === "practice"
 			? createPracticeAgent(
 					{
@@ -755,7 +768,7 @@ export async function handleChatInput(
 						},
 						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
 					},
-					agentOpts,
+					mcpAgentOpts,
 				)
 			: teaching
 			? createTeacherAgent(
@@ -768,7 +781,7 @@ export async function handleChatInput(
 						// = no research tool in the teacher's registry.
 						searchAvailable,
 					},
-					agentOpts,
+					mcpAgentOpts,
 				)
 			: createProberAgent(
 					{
