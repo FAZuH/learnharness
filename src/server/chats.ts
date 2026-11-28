@@ -9,6 +9,8 @@ import { isTurnRunning } from "./turn-liveness.ts";
 import { clearTurnFailure } from "./turn-runs.ts";
 import { discardChatDeliveries } from "./jobs.ts";
 import { sideChats } from "./side-chat.ts";
+import { closeExternalSession } from "./external-loop/acp-session.ts";
+import { closeExternalLoopBridge } from "./external-loop/external-turn.ts";
 
 /**
  * Server-side chat entries for the transport layer (app/api/chats*,
@@ -178,6 +180,8 @@ function finishChatRecordDeletion(chatId: string): number {
 		discardChatDeliveries(chatId);
 		clearTurnFailure(chatId);
 		sideChats.stopAll(chatId); // a running side answer has nowhere left to land
+		closeExternalSession(chatId); // a cached harness process has no chat to teach
+		void closeExternalLoopBridge(chatId); // and neither does its event bridge
 	}
 	return jobsRemoved;
 }

@@ -62,6 +62,10 @@ export interface ModelCatalogResponse {
 	 * providers where exposed by the host. This is not a guarantee that each
 	 * provider has currently selectable models; inspect models and keyPresent. */
 	providers: CatalogProvider[];
+	/** The env-driven default teaching driver. The external driver owns model
+	 * and billing, so the composer drops LH model/key setup gates for those
+	 * sends. Optional: a payload without it keeps the gate. */
+	teachingDriver?: "external" | "pi";
 }
 
 export type ModelCatalogRefreshOutcome = "updated" | "unchanged" | "no-providers";
