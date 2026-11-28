@@ -151,22 +151,23 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 	const parsedDetails = askInput?.details ?? (answer.kind === "quiz" ? parseQuizInput(input)?.details : undefined);
 	const descByIndex = new Map((askInput?.options ?? []).map((o, i) => [i + 1, o.description]));
 
-	// Per-option notes authored at pose time, keyed by option value.
-	type OptionFeedbackBlock = { value: string; kind: "wrong" | "right"; label: string; text: string };
-	const optionFeedback: OptionFeedbackBlock[] = isQuiz
-		? answer.answers.flatMap((a): OptionFeedbackBlock[] => {
+	// Per-option notes authored at pose time, keyed by option index so each
+	// note renders inside its own selected option box.
+	type OptionNote = { kind: "wrong" | "right"; text: string };
+	const noteByIndex = new Map<number, OptionNote>();
+	if (isQuiz) {
+		for (const a of answer.answers) {
 			const entry = answer.optionFeedback?.find((f) => f.value === a.value);
-			if (!entry) return [];
+			if (!entry) continue;
 			if (correctIdx.has(a.index)) {
-				return (answer.confidence ?? 0) >= CONFIDENT_ANSWER_MIN && entry.right
-					? [{ value: a.value, kind: "right", label: "What you just learned", text: entry.right }]
-					: [];
+				if ((answer.confidence ?? 0) >= CONFIDENT_ANSWER_MIN && entry.right) {
+					noteByIndex.set(a.index, { kind: "right", text: entry.right });
+				}
+			} else if (entry.wrong) {
+				noteByIndex.set(a.index, { kind: "wrong", text: entry.wrong });
 			}
-			return entry.wrong
-				? [{ value: a.value, kind: "wrong", label: "Why not this", text: entry.wrong }]
-				: [];
-		})
-		: [];
+		}
+	}
 
 	return (
 		<>
@@ -227,6 +228,7 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 						const sel = selectedIdx.has(opt.index);
 						const key = isQuiz && correctIdx.has(opt.index);
 						const letter = optionLetters.get(opt.index);
+						const note = noteByIndex.get(opt.index);
 						return (
 							<div
 								key={opt.index}
@@ -267,6 +269,13 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 											{descByIndex.get(opt.index)}
 										</ToolContentResponse>
 									)}
+									{note && (
+										<div data-testid="option-feedback" data-feedback-kind={note.kind}>
+											<ToolContentResponse className="lh-prose block text-xs text-muted-foreground">
+												{note.text}
+											</ToolContentResponse>
+										</div>
+									)}
 								</span>
 							</div>
 						);
@@ -282,22 +291,6 @@ export function AnsweredCard({ answer: savedAnswer, input, toolCallId }: { answe
 							<span>“<PathText text={answer.other} />”</span>
 						</div>
 					)}
-				</div>
-			)}
-
-			{optionFeedback.length > 0 && (
-				<div className="mt-3 flex flex-col gap-2">
-					{optionFeedback.map((f) => (
-						<div
-							key={f.value}
-							data-testid="option-feedback"
-							data-feedback-kind={f.kind}
-							className="rounded-lg bg-muted py-2 text-sm text-foreground/70"
-						>
-							<span className="font-medium text-muted-foreground">{f.label} </span>
-							<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{f.text}</ToolContentResponse>
-						</div>
-					))}
 				</div>
 			)}
 

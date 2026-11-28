@@ -10,6 +10,7 @@ import { buildAnswer, type QuestionAnswerData, type QuestionData } from "../src/
 
 const WRONG_TEXT = "Brightness is not distance, so Venus is a tempting but wrong pick.";
 const RIGHT_TEXT = "A tight orbit keeps Mercury closest to the Sun.";
+const PREFIXES = ["What you just learned", "Why not this"];
 
 const quiz = (): QuestionData => ({
 	id: "q_option_feedback",
@@ -37,6 +38,21 @@ const feedbackBlocks = (answer: QuestionAnswerData): Array<{ kind: string | null
 	}));
 };
 
+// A note must sit inside an option box; a standalone block after all options
+// has no such ancestor.
+const noteBoxes = (answer: QuestionAnswerData): Array<{ kind: string | null; text: string; optionText: string }> => {
+	const doc = parseHTML(`<html><body>${renderToStaticMarkup(<AnsweredCard answer={answer} />)}</body></html>`).document;
+	return [...doc.querySelectorAll('[data-testid="option-feedback"]')].map((node) => {
+		let box = node.parentElement;
+		while (box && !(box.getAttribute("class") ?? "").includes("px-3")) box = box.parentElement;
+		return {
+			kind: node.getAttribute("data-feedback-kind"),
+			text: node.textContent ?? "",
+			optionText: box?.textContent ?? "",
+		};
+	});
+};
+
 describe("per-option feedback on the answered card", () => {
 	it("a wrong selection shows that option's wrong note", () => {
 		const answer = buildAnswer(quiz(), { values: ["venus"] });
@@ -44,6 +60,10 @@ describe("per-option feedback on the answered card", () => {
 		assert.ok(html.includes(WRONG_TEXT), "the selected wrong option's note is shown");
 		assert.ok(!html.includes(RIGHT_TEXT), "the unselected correct option's note is not shown");
 		assert.equal(feedbackBlocks(answer)[0]?.kind, "wrong");
+		for (const prefix of PREFIXES) assert.ok(!html.includes(prefix), `no "${prefix}" prefix`);
+		const [box] = noteBoxes(answer);
+		assert.ok(box?.optionText.includes("Venus"), "the note sits in the selected Venus option box");
+		assert.ok(box?.optionText.includes(WRONG_TEXT), "the note text is in that same box");
 	});
 
 	it("a confident correct selection shows that option's right note", () => {
@@ -52,6 +72,10 @@ describe("per-option feedback on the answered card", () => {
 		assert.ok(html.includes(RIGHT_TEXT), "the correct option's takeaway is shown");
 		assert.ok(!html.includes(WRONG_TEXT), "the unselected wrong option's note is not shown");
 		assert.equal(feedbackBlocks(answer)[0]?.kind, "right");
+		for (const prefix of PREFIXES) assert.ok(!html.includes(prefix), `no "${prefix}" prefix`);
+		const [box] = noteBoxes(answer);
+		assert.ok(box?.optionText.includes("Mercury"), "the note sits in the selected Mercury option box");
+		assert.ok(box?.optionText.includes(RIGHT_TEXT), "the note text is in that same box");
 	});
 
 	it("a correct but low-confidence selection shows no right note", () => {
@@ -83,6 +107,15 @@ describe("per-option feedback on the answered card", () => {
 		assert.equal(blocks.length, 2, "one note per selected option");
 		assert.equal(blocks.find((b) => b.text.includes("A_RIGHT"))?.kind, "right", "the correct pick keeps its right note");
 		assert.equal(blocks.find((b) => b.text.includes("C_WRONG"))?.kind, "wrong", "the wrong pick gets the wrong note");
+		const boxes = noteBoxes(answer);
+		const alpha = boxes.find((b) => b.text.includes("A_RIGHT"));
+		const gamma = boxes.find((b) => b.text.includes("C_WRONG"));
+		assert.ok(alpha, "Alpha's note rendered");
+		assert.ok(gamma, "Gamma's note rendered");
+		assert.ok(alpha.optionText.includes("Alpha"), "the right note sits in Alpha's own option box");
+		assert.ok(!alpha.optionText.includes("C_WRONG"), "Gamma's note is not in Alpha's box");
+		assert.ok(gamma.optionText.includes("Gamma"), "the wrong note sits in Gamma's own option box");
+		assert.ok(!gamma.optionText.includes("A_RIGHT"), "Alpha's note is not in Gamma's box");
 	});
 
 	it("a stale feedback key yields no note but the explanation still renders", () => {
