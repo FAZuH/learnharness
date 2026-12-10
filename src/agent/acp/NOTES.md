@@ -51,8 +51,11 @@ spawning per request (5m success TTL, 30s failure TTL; a failed re-probe
 retains last-good marked stale). The probe is fully DB-isolated: it
 spawns with XDG_DATA/CONFIG/STATE/CACHE + OPENCODE_CONFIG_DIR pointed at
 a throwaway root under the ACP session root (removed after each probe),
-so probe session rows never land in the user's live OpenCode DB; no auth
-is copied (advertisement needs no model call). The composer stats-bar chip binds that surface:
+so probe session rows never land in the user's live OpenCode DB. The
+probe data home is seeded with a throwaway 0600 copy of the server's
+own OpenCode auth (deleted with the root): measured live, unauthenticated
+advertisement is degraded (muse-ember missing), and teaching sessions
+already run under that same auth boundary. The composer stats-bar chip binds that surface:
 picking a model persists `opencodeAcp.model` in settings and the next
 turn pins the ACP session to it (fingerprint restart; a stale pin fails
 closed loudly, naming the pin). Pin precedence: `LH_ACP_MODEL` env >

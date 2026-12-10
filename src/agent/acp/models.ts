@@ -15,6 +15,7 @@
  * the pi catalog and teaching turns (OpenCode default) are unaffected.
  */
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { AcpClient } from "./acp-client.ts";
 import { getOpenCodeInstallation } from "./binary.ts";
@@ -130,6 +131,23 @@ export function resetOpenCodeAcpModelsCache(): void {
 	inflight = undefined;
 }
 
+/** Seed the probe data home with the server's own OpenCode auth (0600,
+ *  throwaway, deleted with the probe root). Measured live: without auth
+ *  the advertised set is degraded (muse-ember missing unauthenticated),
+ *  while teaching sessions run with the server env's full data home —
+ *  the probe mirrors that auth boundary without ever writing the
+ *  server's DB. Nothing is logged; absence is fine (fail-soft). */
+function seedProbeAuth(dir: string): void {
+	const serverData = process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share", "opencode");
+	for (const name of ["auth.json", "account.json"]) {
+		const src = path.join(serverData, "opencode", name);
+		try {
+			fs.mkdirSync(path.join(dir, "data", "opencode"), { recursive: true, mode: 0o700 });
+			fs.copyFileSync(src, path.join(dir, "data", "opencode", name));
+			fs.chmodSync(path.join(dir, "data", "opencode", name), 0o600);
+		} catch { /* no auth to seed — advertisement proceeds unauthenticated */ }
+	}
+}
 async function probe(): Promise<OpenCodeAcpModelSurface> {
 	const installation = await getOpenCodeInstallation();
 	if (!installation.binary || installation.status.state !== "meets-minimum") return EMPTY;
@@ -142,6 +160,7 @@ async function probe(): Promise<OpenCodeAcpModelSurface> {
 		// (the default agent does not advertise every teaching model).
 		fs.mkdirSync(path.join(dir, ".opencode", "agents"), { recursive: true, mode: 0o700 });
 		fs.writeFileSync(path.join(dir, ".opencode", "agents", "lh-teacher.md"), RESTRICTED_AGENT_MD, { mode: 0o600 });
+		seedProbeAuth(dir);
 		trackProbe(undefined, dir);
 		client = new AcpClient({
 			command: installation.binary,
@@ -149,7 +168,7 @@ async function probe(): Promise<OpenCodeAcpModelSurface> {
 			// Full DB isolation: the probe writes a session row wherever the
 			// data home points — never the user's live OpenCode DB. Extras
 			// spread after the allowlist in acpChildEnv and win. No auth is
-			// copied: advertisement needs no model call (measured live).
+			// seeded 0600 from the server data home (see seedProbeAuth).
 			env: {
 				OPENCODE_CONFIG_DIR: path.join(dir, "config"),
 				XDG_CONFIG_HOME: path.join(dir, "config"),

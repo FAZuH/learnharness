@@ -34,7 +34,7 @@ function fakeOpencode(t: TestContext, opts: { failStart?: boolean; slowNewMs?: n
 		"const fs = require('fs');",
 		"if (process.argv.includes('--version')) { process.stdout.write('opencode v2.4.6' + String.fromCharCode(10)); process.exit(0); }",
 		"fs.appendFileSync(" + JSON.stringify(countFile) + ", 'x' + String.fromCharCode(10));",
-		"fs.writeFileSync(" + JSON.stringify(envFile) + ", JSON.stringify({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME, OPENCODE_CONFIG_DIR: process.env.OPENCODE_CONFIG_DIR }));",
+		"fs.writeFileSync(" + JSON.stringify(envFile) + ", JSON.stringify({ XDG_DATA_HOME: process.env.XDG_DATA_HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME, OPENCODE_CONFIG_DIR: process.env.OPENCODE_CONFIG_DIR, auth: (() => { try { return fs.readFileSync(require('path').join(process.env.XDG_DATA_HOME || '', 'opencode', 'auth.json'), 'utf8'); } catch { return null; } })() }));",
 		...(opts.failStart ? ["process.exit(3);"] : []),
 		"let buf = '';",
 		"process.stdin.on('data', (d) => {",
@@ -205,6 +205,9 @@ describe("attempt-10 probe hardening", () => {
 
 	it("probe spawn env is fully isolated under the session root and the root is removed", async (t) => {
 		const { tmp, spawnEnv } = fakeOpencode(t);
+		const serverAuth = path.join(tmp, "iso", "data", "opencode");
+		fs.mkdirSync(serverAuth, { recursive: true });
+		fs.writeFileSync(path.join(serverAuth, "auth.json"), "SENTINEL-AUTH");
 		const surface = await refreshOpenCodeAcpModels();
 		assert.equal(surface.available, true);
 		const seen = spawnEnv() as Record<string, string | undefined>;
@@ -214,6 +217,7 @@ describe("attempt-10 probe hardening", () => {
 			assert.ok(seen[key]?.startsWith(root), key + " isolated under session root, got " + seen[key]);
 		}
 		assert.equal(seen.OPENCODE_CONFIG_DIR, seen.XDG_CONFIG_HOME);
+		assert.equal(seen.auth, "SENTINEL-AUTH", "probe sees server auth (0600 throwaway copy)");
 		const leftovers = fs.readdirSync(root).filter((n) => n.startsWith("model-probe-"));
 		assert.deepEqual(leftovers, [], "probe root removed after probe");
 	});
