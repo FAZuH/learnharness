@@ -27,7 +27,9 @@ import {
 	steerLiveChat,
 	unregisterLiveAgent,
 } from "./jobs.ts";
-import { runPiTurn } from "./pi/ui-stream.ts";
+import { piTurnDriver, shouldUseAcpDriver } from "./turn-driver.ts";
+import { closeAcpSession } from "../agent/acp/teacher-session.ts";
+import { runAcpTeachingTurn } from "./acp/acp-teaching-turn.ts";
 import { setFileAccessPolicy } from "../agent/tools/file-access.ts";
 import { fileAccessPolicy } from "./file-access.ts";
 import { collectToolCallIds } from "./pi/call-ids.ts";
@@ -54,7 +56,7 @@ import { sideConversationEntries } from "../core/side-chat.ts";
 import { sideChats, type SideChatService } from "./side-chat.ts";
 import { SIDE_CONTEXT_BUDGET_ERROR, sideBudgetRetryDrops, sideContextWindow } from "./side-context-budget.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "./turn-runs.ts";
-import { persistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
+import { settlePersistTurn, triggerExtraction, TurnPersistenceError } from "./turn-service.ts";
 import { hasProbeDone, hasUnresolvedQuestion, pendingPluginQuestionOf, pluginQuestionCallsOf, questionCallsOf } from "../core/native-messages.ts";
 import { samePluginQuestionOccurrence } from "../core/plugin-questions.ts";
 import { composeInstructions } from "../agent/teacher-agent.ts";
@@ -233,6 +235,7 @@ export async function handleChatInput(
 	input: TurnInput,
 	buildAgent?: (opts: AgentBuildOptions & { teaching: boolean }) => TeachingAgent,
 	sideContext: Pick<SideChatService, "snapshot"> = sideChats,
+	runAcp: typeof runAcpTeachingTurn = runAcpTeachingTurn,
 ): Promise<Response> {
 	await reconcilePluginQuestionCompatibility(stores.chatStore, chatId);
 	const initialRecord = stores.chatStore.getChat(chatId);
@@ -240,6 +243,21 @@ export async function handleChatInput(
 		return Response.json({ error: "Unknown chat" }, { status: 404 });
 	}
 	let record = initialRecord;
+
+	// TURN DRIVER SEAM: teaching runs on ACP only when explicitly opted in
+	// (opencodeAcp setting or LH_TEACH_DRIVER=acp; pi is the default and
+	// LH_TEACH_DRIVER=pi always wins). Both drivers share the write-ahead/
+	// liveness/usage/settle composition below — only the turn runner differs.
+	// The ACP adapter owns its composition in its own module.
+	if (shouldUseAcpDriver({ kind: record.kind, inputType: input.type, hasBuildAgent: !!buildAgent })) {
+		return runAcp(chatId, input as Extract<TurnInput, { type: "text" | "answer" }>, record, sideContext);
+	}
+
+	// Pi-routed inputs (retry/thinking/plugin-*/steers outside an ACP turn)
+	// must not leave a divergent kept ACP session behind: the next ACP turn
+	// cold-starts and replays the authoritative record. A running ACP turn
+	// is never killed from under itself.
+	if (!isTurnRunning(chatId)) closeAcpSession(chatId);
 
 	const capturedSession = { createdAt: record.createdAt, kind: record.kind };
 	const freshSubmission = input.type === "text" || input.type === "thinking" || input.type === "answer" || input.type === "plugin-question-answer" || input.type === "plugin-problem-submission";
@@ -829,7 +847,7 @@ export async function handleChatInput(
 		// JSONL event stream with the record's turns; no-op unless
 		// LH_PROVIDER_EVENTS=1.
 		providerEventNote(chatId, "turn", `run start (base: ${agentMessages.length} messages)`);
-		const handle = runPiTurn({
+		const handle = piTurnDriver({
 			agent: constructed,
 			requestCycle,
 			// The next-turn SDK hook covers internal calls. The steering poll
@@ -881,7 +899,11 @@ export async function handleChatInput(
 				// Unadmitted reference entries cannot become delivery watermarks
 				// merely because a local/provider refusal settled the running turn.
 				const admittedMessages = turnMessages.filter((message) => !tentativeSideIds.has((message as LhMessage).id) || admittedSideIds.has((message as LhMessage).id));
-				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted);
+				const stamped = settlePersistTurn(stores.chatStore, chatId, {
+					fullState: admittedMessages,
+					baseCount: persistBaseCount,
+					isAborted,
+				});
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
 				// refolds this on the client after the turn settles. The
@@ -964,7 +986,7 @@ export async function handleChatInput(
 						};
 					}, chatId);
 			},
-		});
+		}).run();
 		// The turn is now a live background object: register it so any view
 		// can reattach (GET /api/chats/[id]/stream) or remotely abort it
 		// (POST /api/activity/abort, kind "turn"). Registration after the

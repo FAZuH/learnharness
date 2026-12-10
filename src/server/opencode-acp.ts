@@ -1,0 +1,44 @@
+import { getOpenCodeInstallation, refreshOpenCodeInstallation } from "../agent/acp/binary.ts";
+import { OPENCODE_ACP_MINIMUM_VERSION, type OpenCodeAcpStatus } from "../core/contracts/opencode-acp.ts";
+import { initAuthEnv } from "./keys.ts";
+import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
+import { teachingDriverCapability } from "./teaching-driver-capability.ts";
+
+/** The Settings status seam: initialize provenance before any child env is copied. */
+export async function openCodeAcpInstallationStatus(refresh = false): Promise<OpenCodeAcpStatus> {
+	initAuthEnv();
+	const { status } = refresh ? await refreshOpenCodeInstallation() : await getOpenCodeInstallation();
+	return status;
+}
+
+/** Effective capability the panel must mirror: acp only when the driver
+ *  will actually run. env-pi beats the setting; env-acp ends the debate. */
+export function openCodeAcpCapability(): "acp" | "pi" {
+	return teachingDriverCapability();
+}
+
+/** Same-origin browser intent, not user authentication. No CORS grants.
+ *  A public/shared server still requires its own access-control boundary.
+ *  Installation/version only; never reads auth status or makes a model request. */
+export async function openCodeAcpInstallationResponse(
+	request: Request,
+	inspect = openCodeAcpInstallationStatus,
+	enabled = () => teachingDriverCapability() === "acp",
+	capability = openCodeAcpCapability,
+): Promise<Response> {
+	const origin = subscriptionRequestOrigin(request);
+	const supplied = request.headers.get("origin");
+	const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+	if (request.method !== "GET" || !origin
+		|| request.headers.get("x-learnharness-opencode-acp") !== "1"
+		|| request.headers.get("sec-fetch-site") === "cross-site"
+		|| (supplied !== null && supplied !== origin)) {
+		return Response.json({ error: "OpenCode checks require a same-origin LearnHarness request." }, { status: 403, headers });
+	}
+	const refresh = request.headers.get("x-learnharness-opencode-acp-recheck") === "1";
+	const effective = capability();
+	if (!enabled()) return Response.json({ error: "OpenCode ACP is disabled.", capability: effective }, { status: 403, headers });
+	return Response.json({ ...(await inspect(refresh)), capability: effective }, { headers });
+}
+
+export { OPENCODE_ACP_MINIMUM_VERSION };
