@@ -67,9 +67,12 @@ test("off by default; enabling persists before probing and reveals the version/a
 	assert.equal(toggle().getAttribute("aria-checked"), "true"); assert.equal(label(), "Not found");
 	const putAt = calls.indexOf("PUT /api/settings/opencodeAcp");
 	assert.ok(putAt >= 0 && calls.indexOf("GET /api/opencode-acp", putAt) > putAt);
-	assert.match(document.body.textContent ?? "", /Sign in once: opencode auth login\. LearnHarness runs opencode acp per teaching turn\./);
-	assert.match(document.body.textContent ?? "", /Teaching model: composer chip, or LH_ACP_MODEL to pin\./);
-	assert.match(document.body.textContent ?? "", /v2\.4\.6\+ · LH_TEACH_DRIVER=pi overrides/);
+	assert.match(document.body.textContent ?? "", /Sign in once in your terminal: opencode auth login\. LearnHarness starts opencode acp for each teaching turn\./);
+	assert.match(document.body.textContent ?? "", /Choose the teaching model in the composer chip; to pin it, set LH_ACP_MODEL \(otherwise the default applies\)\./);
+	assert.match(document.body.textContent ?? "", /Requires OpenCode v2\.4\.6\+\. Override with LH_TEACH_DRIVER=pi\./);
+	const panelText = document.body.textContent ?? "";
+	assert.equal((panelText.match(/v2\.4\.6\+/g) ?? []).length, 1, "version floor stated exactly once");
+	assert.equal((panelText.match(/LH_TEACH_DRIVER=pi/g) ?? []).length, 1, "env override stated exactly once");
 	assert.ok(!/not authentication, model access, or quota/.test(document.body.textContent ?? ""), "standing caveat paragraph deleted (attempt 19)");
 	assert.ok(!/OpenCode controls billing/.test(document.body.textContent ?? ""), "billing caveat deleted (attempt 19)");
 	assert.match(document.body.textContent ?? "", /Verify AI claims independently—they may be inaccurate, incomplete, misleading, or outdated\./);

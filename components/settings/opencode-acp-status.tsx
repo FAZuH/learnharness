@@ -243,9 +243,9 @@ export function OpenCodeAcpInstallationStatus() {
 			</div>
 			<p className="text-xs text-muted-foreground" data-testid="opencode-acp-service-status">{openCodeAcpServiceLabel(status)}</p>
 			{inlineError && <p role="alert" className="text-xs text-error" data-testid="opencode-acp-inline-error">{inlineError}</p>}
-			<p className="text-xs leading-relaxed text-muted-foreground">Sign in once: <code>opencode auth login</code>. LearnHarness runs <code>opencode acp</code> per teaching turn.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Teaching model: composer chip, or <code>LH_ACP_MODEL</code> to pin.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">v{OPENCODE_ACP_MINIMUM_VERSION}+ · <code>LH_TEACH_DRIVER=pi</code> overrides</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Sign in once in your terminal: <code>opencode auth login</code>. LearnHarness starts <code>opencode acp</code> for each teaching turn.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Choose the teaching model in the composer chip; to pin it, set <code>LH_ACP_MODEL</code> (otherwise the default applies).</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Requires OpenCode v{OPENCODE_ACP_MINIMUM_VERSION}+. Override with <code>LH_TEACH_DRIVER=pi</code>.</p>
 			<div className="flex flex-wrap items-center gap-3">
 				<div ref={dropdownRef} className="relative">
 					<Button type="button" size="sm" variant="outline" className="cursor-pointer" disabled={!loaded || saving} aria-expanded={dropdownOpen} onClick={() => setDropdownOpen((o) => !o)} data-testid="opencode-acp-service-dropdown">{selectedLabel} ▾</Button>

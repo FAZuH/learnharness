@@ -88,7 +88,7 @@ export function OpenCodeServicesModal({
 			<div className="flex items-start justify-between gap-4">
 				<div>
 					<h3 className="text-base font-semibold text-foreground">OpenCode services</h3>
-					<p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">One service is active at a time; it supplies the model list.</p>
+					<p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">One service is active at a time; select it below.</p>
 				</div>
 				<Button type="button" size="xs" variant="outline" disabled={disabled || busy} onClick={() => openEditor(null, true)} data-testid="opencode-services-add">Add service</Button>
 			</div>
@@ -137,11 +137,11 @@ export function OpenCodeServicesModal({
 						<label className="block text-xs text-muted-foreground">Name<input data-testid="opencode-service-name" type="text" readOnly={draftIsDiscovered(draft)} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} className={inputClass} /></label>
 						<label className="block text-xs text-muted-foreground">Base URL<input data-testid="opencode-service-base-url" type="text" readOnly={draftIsDiscovered(draft)} value={draft.baseUrl} onChange={(e) => setDraft({ ...draft, baseUrl: e.target.value })} placeholder="http://127.0.0.1:4096" className={inputClass} /></label>
 						<label className="block text-xs text-muted-foreground">Username<input data-testid="opencode-service-username" type="text" readOnly={draftIsDiscovered(draft)} value={draft.username} onChange={(e) => setDraft({ ...draft, username: e.target.value })} placeholder="opencode" className={inputClass} /></label>
-						<label className="block text-xs text-muted-foreground">Password<span className="flex items-center gap-2"><input data-testid="opencode-service-password" type="password" readOnly={draftIsDiscovered(draft)} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} placeholder={draftSvc?.passwordSet ? "Saved — blank keeps it" : "Service password"} autoComplete="off" className={inputClass + " flex-1"} />{draftSvc?.passwordSet && <span className="shrink-0 rounded-full border border-success px-2 py-0.5 text-[10px] uppercase tracking-wide text-success">Saved</span>}</span></label>
+						<label className="block text-xs text-muted-foreground">Password<span className="flex items-center gap-2"><input data-testid="opencode-service-password" type="password" readOnly={draftIsDiscovered(draft)} value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} placeholder={draftSvc?.passwordSet ? "Saved — leave blank to keep" : "Service password"} autoComplete="off" className={inputClass + " flex-1"} />{draftSvc?.passwordSet && <span className="shrink-0 rounded-full border border-success px-2 py-0.5 text-[10px] uppercase tracking-wide text-success">Saved</span>}</span></label>
 						<label className="block text-xs text-muted-foreground">Location directory<input data-testid="opencode-service-location" type="text" readOnly={draftIsDiscovered(draft)} value={draft.locationDirectory} onChange={(e) => setDraft({ ...draft, locationDirectory: e.target.value })} placeholder="Leave blank for the LearnHarness default" className={inputClass} /></label>
 						<label className="block text-xs text-muted-foreground">Timeout (seconds)<input data-testid="opencode-service-timeout" type="text" readOnly={draftIsDiscovered(draft)} value={draft.timeoutSeconds} onChange={(e) => setDraft({ ...draft, timeoutSeconds: e.target.value })} placeholder="10" className={inputClass} /></label>
 					</div>
-					<p className="mt-2 text-[11px] text-muted-foreground">{draft.id === OPENCODE_DISCOVERED_ID ? "Auto-discovered services are detected on this machine; they cannot be edited or removed here. To point Desktop at a different port, add a custom service." : "Blank password keeps the saved credential. Test connection saves first, then probes this service."}</p>
+					<p className="mt-2 text-[11px] text-muted-foreground">{draft.id === OPENCODE_DISCOVERED_ID ? "Detected on this machine; read-only here. To use a different port, add a custom service." : "Leave the password blank to keep the saved credential. Test connection saves first, then probes this service."}</p>
 					{testResult && <p className="mt-1 text-xs" data-testid="opencode-service-test-result">{testResult}</p>}
 					{!draftIsDiscovered(draft) && (
 						<div className="mt-3 flex flex-wrap gap-2">
