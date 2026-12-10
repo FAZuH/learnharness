@@ -46,6 +46,7 @@ import {
 	validateChatSettings,
 	validateModelsSettings,
 	writeSettingsRecord,
+	redactOpenCodeAcpPassword,
 	type SettingsBodyResult,
 } from "@/src/server";
 
@@ -159,5 +160,5 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// limit immediately drains queued requests; decreasing never cancels active work.
 	refreshWorkerRequestAdmission();
 	const fileAccessError = fileAccessConfigurationError();
-	return Response.json({ settings: stored, ...(fileAccessError ? { fileAccessError } : {}) });
+	return Response.json({ settings: redactOpenCodeAcpPassword(stored), ...(fileAccessError ? { fileAccessError } : {}) });
 }

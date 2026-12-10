@@ -16,6 +16,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { isHexColor, type ChatSettings } from "../core";
 import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides, type ColorOverrideKey } from "../core/themes.ts";
 import type {
+	UserSettings,
 	AgentSettings,
 	AppearanceSettings,
 	BackgroundModelRole,
@@ -100,10 +101,11 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 }
 
 /** opencodeAcp: explicit app-wide opt-in for the OpenCode ACP teaching driver, plus the optional UI model pin (advertised provider/model id; validated fail-closed at session start). Replace-whole section: send enabled+model together; omitting model clears the pin. Empty section resets to off. */
-export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean; model?: string }> {
+/** opencodeAcp: explicit app-wide opt-in for the OpenCode ACP teaching driver, plus the optional UI model pin (advertised provider/model id; validated fail-closed at session start) and the Advanced service override (http). Replace-whole section: send enabled+model+http together. Password semantics: string sets it, null clears it, absent/blank preserves the stored one (route merge). Empty section resets to off. */
+export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean; model?: string; http?: { baseUrl?: string; password?: string | null; username?: string; locationDirectory?: string; timeoutMs?: number } }> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: { enabled?: boolean; model?: string } = {};
+	const settings: { enabled?: boolean; model?: string; http?: { baseUrl?: string; password?: string | null; username?: string; locationDirectory?: string; timeoutMs?: number } } = {};
 	if (raw.enabled !== undefined) {
 		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 		settings.enabled = raw.enabled;
@@ -112,9 +114,35 @@ export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<
 		if (typeof raw.model !== "string" || !raw.model.trim() || raw.model.length > 200) return { ok: false, error: "model must be a non-empty string" };
 		settings.model = raw.model.trim();
 	}
+	if (raw.http !== undefined && raw.http !== null) {
+		const h = asRecord(raw.http);
+		if (!h) return { ok: false, error: "http must be an object" };
+		const http: NonNullable<typeof settings.http> = {};
+		if (h.baseUrl !== undefined && h.baseUrl !== null && h.baseUrl !== "") {
+			if (typeof h.baseUrl !== "string" || h.baseUrl.length > 500) return { ok: false, error: "http.baseUrl must be a string" };
+			http.baseUrl = h.baseUrl.trim();
+		}
+		if (h.password === null) http.password = null;
+		else if (typeof h.password === "string" && h.password) {
+			if (h.password.length > 500) return { ok: false, error: "http.password is too long" };
+			http.password = h.password;
+		} else if (h.password !== undefined && typeof h.password !== "string") return { ok: false, error: "http.password must be a string or null" };
+		if (h.username !== undefined && h.username !== null && h.username !== "") {
+			if (typeof h.username !== "string" || h.username.length > 100) return { ok: false, error: "http.username must be a string" };
+			http.username = h.username.trim();
+		}
+		if (h.locationDirectory !== undefined && h.locationDirectory !== null && h.locationDirectory !== "") {
+			if (typeof h.locationDirectory !== "string" || h.locationDirectory.length > 1000) return { ok: false, error: "http.locationDirectory must be a string" };
+			http.locationDirectory = h.locationDirectory.trim();
+		}
+		if (h.timeoutMs !== undefined && h.timeoutMs !== null) {
+			if (typeof h.timeoutMs !== "number" || !Number.isInteger(h.timeoutMs) || h.timeoutMs < 100 || h.timeoutMs > 120000) return { ok: false, error: "http.timeoutMs must be an integer 100..120000" };
+			http.timeoutMs = h.timeoutMs;
+		}
+		settings.http = http;
+	}
 	return { ok: true, settings };
 }
-
 /** claudeCode: explicit app-wide opt-in. Empty section resets to off. */
 export function parseClaudeCodeSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
 	const raw = asRecord(body);
@@ -545,6 +573,15 @@ export function parseCustomModelOverridesBody(
 
 /** The section→parser map for PUT /api/settings/[section]. The custom endpoint
  *  is NOT a section — it connects via POST /api/custom-provider. */
+/** Response redaction for the Advanced OpenCode service password
+ *  (attempt 13): the stored record keeps the credential server-side;
+ *  API echoes strip it and expose only `passwordSet`. */
+export function redactOpenCodeAcpPassword(settings: UserSettings | null): UserSettings | null {
+	const http = settings?.opencodeAcp?.http;
+	if (!settings || !http) return settings;
+	const { password, ...rest } = http;
+	return { ...settings, opencodeAcp: { ...settings.opencodeAcp, http: { ...rest, ...(password ? { passwordSet: true } : {}) } } };
+}
 export const SETTINGS_SECTIONS = {
 	general: parseGeneralSettingsBody,
 	chat: parseSettingsBody,

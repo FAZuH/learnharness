@@ -69,7 +69,11 @@ for (const headers of [{}, { origin: "http://localhost:3000", "sec-fetch-site": 
 	const response = await openCodeAcpInstallationResponse(request(headers), async () => { probes++; return status; });
 	assert.equal(response.status, 200); assert.equal(probes, 1);
 	assert.equal(response.headers.get("cache-control"), "no-store");
-	assert.deepEqual(await response.json(), { ...status, capability: "pi" });
+	const body = await response.json() as { state: string; capability: string; source: string; modelsAvailable: boolean };
+	assert.equal(body.state, status.state);
+	assert.equal(body.capability, "pi");
+	assert.ok(["override", "discovered", "none"].includes(body.source), "service source surfaced");
+	assert.equal(body.modelsAvailable, false);
 });
 
 test("recheck probes models only after the binary refresh resolves", async () => {

@@ -1,10 +1,16 @@
-/** Installation/version only. Never an authentication, quota, or billing verdict. */
+/** Installation/version plus resolved-service surface. Never an authentication, quota, or billing verdict; never credentials (host:port only). */
 export interface OpenCodeAcpStatus {
 	/** Effective driver after env overrides (route payloads). */
 	capability?: "acp" | "pi";
 	state: "not-found" | "meets-minimum" | "update-required" | "version-unchecked";
 	version: string | null;
 	minimumVersion: string;
+	/** Which OpenCode service the picker/transport resolves to. */
+	source?: "override" | "discovered" | "none";
+	/** Resolved service host:port (no credentials, no path). */
+	baseUrlHost?: string;
+	/** Whether an advertised model set is currently available from the resolved service. */
+	modelsAvailable?: boolean;
 }
 
 /** Minimum verified OpenCode version for the ACP teaching driver (session

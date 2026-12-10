@@ -557,7 +557,7 @@ export interface UserSettings {
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	/** Explicit app-wide opt-in for the OpenCode ACP teaching driver; absent/invalid is off. */
-	opencodeAcp?: { enabled?: boolean; model?: string };
+	opencodeAcp?: { enabled?: boolean; model?: string; http?: OpenCodeAcpHttpStored };
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -944,15 +944,36 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
  * UNKNOWN KEYS PRESERVED VERBATIM (a newer record must survive an older
  * app). Never throws. Non-objects → null.
  */
+/** Advanced OpenCode service override (attempt 13). Password is a
+ *  credential: stored in the record but redacted from every API echo.
+ *  `passwordSet` is a response-only flag computed at the route (never stored). */
+export interface OpenCodeAcpHttpStored {
+	baseUrl?: string;
+	password?: string;
+	username?: string;
+	locationDirectory?: string;
+	timeoutMs?: number;
+}
+
 /** opencodeAcp section sanitizer: enabled must be boolean; model (the UI
  *  pin) a non-empty string. Invalid fields drop; both invalid = {}. */
-function opencodeAcpSection(raw: Record<string, unknown>): { enabled?: boolean; model?: string } {
-	const out: { enabled?: boolean; model?: string } = {};
+function opencodeAcpSection(raw: Record<string, unknown>): UserSettings["opencodeAcp"] {
+	const out: NonNullable<UserSettings["opencodeAcp"]> = {};
 	if (typeof raw.enabled === "boolean") out.enabled = raw.enabled;
 	if (typeof raw.model === "string" && raw.model.trim() && raw.model.length <= 200) out.model = raw.model.trim();
+	const httpRaw = raw.http;
+	if (httpRaw !== null && typeof httpRaw === "object" && !Array.isArray(httpRaw)) {
+		const h = httpRaw as Record<string, unknown>;
+		const http: OpenCodeAcpHttpStored = {};
+		if (typeof h.baseUrl === "string" && h.baseUrl.trim() && h.baseUrl.length <= 500) http.baseUrl = h.baseUrl.trim();
+		if (typeof h.password === "string" && h.password && h.password.length <= 500) http.password = h.password;
+		if (typeof h.username === "string" && h.username.trim() && h.username.length <= 100) http.username = h.username.trim();
+		if (typeof h.locationDirectory === "string" && h.locationDirectory.trim() && h.locationDirectory.length <= 1000) http.locationDirectory = h.locationDirectory.trim();
+		if (typeof h.timeoutMs === "number" && Number.isInteger(h.timeoutMs) && h.timeoutMs >= 100 && h.timeoutMs <= 120000) http.timeoutMs = h.timeoutMs;
+		if (Object.keys(http).length) out.http = http;
+	}
 	return out;
-}
-export function sanitizeUserSettings(raw: unknown): UserSettings | null {
+}export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const r = raw as Record<string, unknown>;
 	const out: UserSettings = {
