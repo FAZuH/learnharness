@@ -17,17 +17,18 @@ const status = (state: OpenCodeAcpStatus["state"], version: string | null = null
 const button = () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-check-again"]')!;
 const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!;
 const label = () => document.querySelector('[role="status"]')?.textContent;
-function fixture(probe: (init?: RequestInit) => Promise<Response>, enabled = true, failSave = false) {
+function fixture(probe: (init?: RequestInit) => Promise<Response>, enabled = true, failSave = false, settingsOverride?: Record<string, unknown>) {
 	const calls: string[] = [];
+	const putBodiesRef: { current: Array<Record<string, unknown>> } = { current: [] };
 	const recheckHeaders: Array<string | null> = [];
 	let on = enabled;
 	globalThis.fetch = (async (url, init) => {
 		calls.push(`${init?.method ?? "GET"} ${url}`);
-		if (url === "/api/settings") return Response.json({ settings: { version: 1, opencodeAcp: { enabled: on } } });
+		if (url === "/api/settings") return Response.json({ settings: settingsOverride ?? { version: 1, opencodeAcp: { enabled: on } } });
 		if (url === "/api/settings/opencodeAcp") {
 			assert.equal(init?.method, "PUT"); assert.equal(new Headers(init.headers).get("Content-Type"), "application/json");
 			if (failSave) return new Response(null, { status: 500 });
-			on = JSON.parse(String(init.body)).enabled;
+			const parsedBody = JSON.parse(String(init.body)) as Record<string, unknown>; putBodiesRef.current.push(parsedBody); on = parsedBody.enabled as boolean;
 			return Response.json({ settings: { version: 1, opencodeAcp: { enabled: on } } });
 		}
 		assert.equal(url, "/api/opencode-acp");
@@ -36,7 +37,7 @@ function fixture(probe: (init?: RequestInit) => Promise<Response>, enabled = tru
 		if (String(url) === "/api/opencode-acp") recheckHeaders.push(new Headers(init?.headers).get("x-learnharness-opencode-acp-recheck"));
 		return probe(init);
 	}) as typeof fetch;
-	return { calls, recheckHeaders };
+	return { calls, recheckHeaders, putBodies: putBodiesRef.current };
 }
 async function mount() {
 	host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -109,3 +110,48 @@ test("failed opt-in save stays collapsed/off and never probes", async () => {
 	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not save/);
 	assert.equal(toggle().getAttribute("aria-checked"), "false");
 });
+
+function setInputValue(el: HTMLInputElement, value: string) {
+	el.focus();
+	Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(el, value);
+	el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+	// linkedom + React value-tracking: also invoke the handler directly
+	// (deterministic; same value, idempotent).
+	const propsKey = Object.keys(el).find((k) => k.startsWith("__reactProps"));
+	const props = propsKey ? (el as unknown as Record<string, { onChange?: (e: unknown) => void }>)[propsKey] : undefined;
+	props?.onChange?.({ target: el, currentTarget: el });
+}
+
+test("advanced save preserves enabled+model; password write-only (blank omitted, set sent)", async () => {
+	const fx = fixture(async () => Response.json(status("meets-minimum", "2.4.6")), true, false, {
+		version: 1,
+		opencodeAcp: { enabled: true, model: "opencode/muse-ember-1.1-free", http: { baseUrl: "http://127.0.0.1:1111", passwordSet: true } },
+	});
+	await mount();
+	const pw = document.querySelector<HTMLInputElement>('[data-testid="opencode-acp-http-password"]')!;
+	assert.equal(pw.value, "", "password never rendered back");
+	assert.match(pw.placeholder, /Saved/);
+	const base = document.querySelector<HTMLInputElement>('[data-testid="opencode-acp-http-base-url"]')!;
+	assert.equal(base.value, "http://127.0.0.1:1111");
+	await act(async () => { setInputValue(base, "http://127.0.0.1:2222"); });
+	const saveBtn = document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-http-save"]')!;
+	await act(async () => saveBtn.click());
+	assert.deepEqual(fx.putBodies[fx.putBodies.length - 1]!, { enabled: true, model: "opencode/muse-ember-1.1-free", http: { baseUrl: "http://127.0.0.1:2222" } }, "blank password omitted, siblings preserved");
+	await act(async () => { setInputValue(pw, "s3cret"); });
+	await act(async () => saveBtn.click());
+	assert.equal((fx.putBodies[fx.putBodies.length - 1]!.http as Record<string, unknown>).password, "s3cret");
+});
+
+test("toggle save preserves the http override sibling", async () => {
+	const fx = fixture(async () => Response.json(status("meets-minimum", "2.4.6")), true, false, {
+		version: 1,
+		opencodeAcp: { enabled: true, model: "opencode/muse-ember-1.1-free", http: { baseUrl: "http://127.0.0.1:1111" } },
+	});
+	await mount();
+	await act(async () => toggle().click());
+	const body = fx.putBodies[fx.putBodies.length - 1]!;
+	assert.equal(body.enabled, false);
+	assert.equal(body.model, "opencode/muse-ember-1.1-free");
+	assert.deepEqual(body.http, { baseUrl: "http://127.0.0.1:1111" });
+});
+

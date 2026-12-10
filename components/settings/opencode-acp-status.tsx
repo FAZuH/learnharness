@@ -14,9 +14,21 @@ export function openCodeAcpStatusLabel(status: OpenCodeAcpStatus | null): string
 	}
 }
 
+export function openCodeAcpServiceLabel(status: OpenCodeAcpStatus | null): string {
+	if (!status || status.source === undefined) return "";
+	const host = status.baseUrlHost ? ` · ${status.baseUrlHost}` : "";
+	const models = status.modelsAvailable ? " · models available" : " · models unavailable";
+	return status.source === "override" ? `Service: your override${host}${models}` : status.source === "discovered" ? `Service: discovered desktop${host}${models}` : `Service: none found — teaching uses the local binary${models}`;
+}
+
 export function OpenCodeAcpInstallationStatus() {
 	const [enabled, setEnabled] = useState(false);
 	const [model, setModel] = useState<string | undefined>(undefined);
+	const [httpBaseUrl, setHttpBaseUrl] = useState("");
+	const [httpUsername, setHttpUsername] = useState("");
+	const [httpLocation, setHttpLocation] = useState("");
+	const [httpPassword, setHttpPassword] = useState("");
+	const [httpPasswordSet, setHttpPasswordSet] = useState(false);
 	const [loaded, setLoaded] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -39,6 +51,10 @@ export function OpenCodeAcpInstallationStatus() {
 			if (!controller.signal.aborted) {
 				setEnabled(body.settings?.opencodeAcp?.enabled === true);
 				setModel(body.settings?.opencodeAcp?.model);
+				setHttpBaseUrl(body.settings?.opencodeAcp?.http?.baseUrl ?? "");
+				setHttpUsername(body.settings?.opencodeAcp?.http?.username ?? "");
+				setHttpLocation(body.settings?.opencodeAcp?.http?.locationDirectory ?? "");
+				setHttpPasswordSet((body.settings?.opencodeAcp?.http as { passwordSet?: boolean } | undefined)?.passwordSet === true);
 				setLoaded(true);
 				setError(null);
 			}
@@ -60,7 +76,7 @@ export function OpenCodeAcpInstallationStatus() {
 		setError(null);
 		try {
 			const response = await fetch("/api/settings/opencodeAcp", { method: "PUT", headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ enabled: next, ...(model ? { model } : {}) }), signal: controller.signal });
+				body: JSON.stringify({ enabled: next, ...(model ? { model } : {}), http: { ...(httpBaseUrl.trim() ? { baseUrl: httpBaseUrl.trim() } : {}), ...(httpUsername.trim() ? { username: httpUsername.trim() } : {}), ...(httpLocation.trim() ? { locationDirectory: httpLocation.trim() } : {}) } }), signal: controller.signal });
 			if (!response.ok) throw new Error("settings write failed");
 			const body = await response.json() as { settings: UserSettings };
 			if (typeof body.settings?.opencodeAcp?.enabled !== "boolean") throw new Error("invalid settings response");
@@ -71,6 +87,39 @@ export function OpenCodeAcpInstallationStatus() {
 			}
 		} catch {
 			if (!controller.signal.aborted) setError("Could not save OpenCode settings.");
+		} finally {
+			if (!controller.signal.aborted) setSaving(false);
+		}
+	};
+
+	const saveHttp = async (clear: boolean) => {
+		const controller = new AbortController();
+		settingsWrite.current = controller;
+		settingsRead.current?.abort();
+		setSaving(true);
+		setError(null);
+		try {
+			const http = clear
+				? { password: null }
+				: {
+					...(httpBaseUrl.trim() ? { baseUrl: httpBaseUrl.trim() } : {}),
+					...(httpUsername.trim() ? { username: httpUsername.trim() } : {}),
+					...(httpLocation.trim() ? { locationDirectory: httpLocation.trim() } : {}),
+					...(httpPassword ? { password: httpPassword } : {}),
+				};
+			const response = await fetch("/api/settings/opencodeAcp", { method: "PUT", headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ enabled, ...(model ? { model } : {}), http }), signal: controller.signal });
+			if (!response.ok) throw new Error("settings write failed");
+			const body = await response.json() as { settings: UserSettings };
+			if (!controller.signal.aborted) {
+				setHttpPassword("");
+				setHttpPasswordSet((body.settings?.opencodeAcp?.http as { passwordSet?: boolean } | undefined)?.passwordSet === true);
+				if (clear) { setHttpBaseUrl(""); setHttpUsername(""); setHttpLocation(""); }
+				notifySettingsSaved("opencodeAcp");
+				void refresh(true);
+			}
+		} catch {
+			if (!controller.signal.aborted) setError("Could not save OpenCode backend settings.");
 		} finally {
 			if (!controller.signal.aborted) setSaving(false);
 		}
@@ -124,8 +173,21 @@ export function OpenCodeAcpInstallationStatus() {
 				<span role="status" className="text-xs text-muted-foreground">{busy ? "Checking…" : openCodeAcpStatusLabel(status)}</span>
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="opencode-acp-check-again">Check again</Button>
 			</div>
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install OpenCode and sign in in your terminal (<code>opencode auth login</code> or <code>opencode acp --login</code>).</strong> LearnHarness starts it per teaching turn—no background process required. Pick the teaching model from the composer model chip, or leave it OpenCode-managed; LH_ACP_MODEL pins it for every session.</p>
+			<p className="text-xs text-muted-foreground" data-testid="opencode-acp-service-status">{openCodeAcpServiceLabel(status)}</p>
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install OpenCode and sign in in your terminal (<code>opencode auth login</code> or <code>opencode acp --login</code>).</strong> LearnHarness starts it per teaching turn—no background process required. The model list above and ACP turns both come through the resolved OpenCode service below. Pick the teaching model from the composer model chip, or leave it OpenCode-managed; LH_ACP_MODEL pins it for every session.</p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Checks installation/version only—not authentication, model access, or quota. OpenCode controls billing. Requires v{OPENCODE_ACP_MINIMUM_VERSION}+. The LH_TEACH_DRIVER=pi environment variable, when set, overrides this toggle.</p>
+			<div className="space-y-2 rounded-sm border border-border/60 p-3" data-testid="opencode-acp-advanced">
+				<p className="text-xs font-medium text-foreground">OpenCode backend (advanced)</p>
+				<p className="text-xs leading-relaxed text-muted-foreground">Point LearnHarness at a specific OpenCode service (its model list and ACP endpoint live behind the same door). Leave blank to auto-discover the running desktop service. The password is write-only: blank keeps the saved one, and it is never shown back.</p>
+				<label className="block text-xs text-muted-foreground">Base URL<input data-testid="opencode-acp-http-base-url" type="text" value={httpBaseUrl} onChange={(e) => setHttpBaseUrl(e.target.value)} placeholder="http://127.0.0.1:4096" className="mt-1 h-7 w-full rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50" /></label>
+				<label className="block text-xs text-muted-foreground">Username<input data-testid="opencode-acp-http-username" type="text" value={httpUsername} onChange={(e) => setHttpUsername(e.target.value)} placeholder="opencode" className="mt-1 h-7 w-full rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50" /></label>
+				<label className="block text-xs text-muted-foreground">Password<input data-testid="opencode-acp-http-password" type="password" value={httpPassword} onChange={(e) => setHttpPassword(e.target.value)} placeholder={httpPasswordSet ? "Saved — blank keeps it" : "Service password"} autoComplete="off" className="mt-1 h-7 w-full rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50" /></label>
+				<label className="block text-xs text-muted-foreground">Location directory (optional)<input data-testid="opencode-acp-http-location" type="text" value={httpLocation} onChange={(e) => setHttpLocation(e.target.value)} placeholder="Leave blank for the LearnHarness default" className="mt-1 h-7 w-full rounded-sm border border-border bg-background px-1.5 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60 focus:border-muted-foreground/50" /></label>
+				<div className="flex flex-wrap gap-2">
+					<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={saving} onClick={() => void saveHttp(false)} data-testid="opencode-acp-http-save">Save backend</Button>
+					<Button type="button" size="xs" variant="ghost" className="cursor-pointer text-muted-foreground disabled:cursor-not-allowed" disabled={saving} onClick={() => void saveHttp(true)} data-testid="opencode-acp-http-clear">Clear override (auto-discover)</Button>
+				</div>
+			</div>
 			<p className="text-xs leading-relaxed text-muted-foreground">Verify AI claims independently—they may be inaccurate, incomplete, misleading, or outdated.</p>
 		</>}
 	</div>;
