@@ -26,6 +26,7 @@ export async function openCodeAcpInstallationResponse(
 	inspect = openCodeAcpInstallationStatus,
 	enabled = () => teachingDriverCapability() === "acp",
 	capability = openCodeAcpCapability,
+	afterRefresh: () => void = () => { resetOpenCodeAcpModelsCache(); void refreshOpenCodeAcpModels(); },
 ): Promise<Response> {
 	const origin = subscriptionRequestOrigin(request);
 	const supplied = request.headers.get("origin");
@@ -37,11 +38,13 @@ export async function openCodeAcpInstallationResponse(
 		return Response.json({ error: "OpenCode checks require a same-origin LearnHarness request." }, { status: 403, headers });
 	}
 	const refresh = request.headers.get("x-learnharness-opencode-acp-recheck") === "1";
-	// Explicit recheck also invalidates + re-probes advertised models.
-	if (refresh) { resetOpenCodeAcpModelsCache(); void refreshOpenCodeAcpModels(); }
 	const effective = capability();
 	if (!enabled()) return Response.json({ error: "OpenCode ACP is disabled.", capability: effective }, { status: 403, headers });
-	return Response.json({ ...(await inspect(refresh)), capability: effective }, { headers });
+	const status = await inspect(refresh);
+	// Only after the binary refresh resolves: reset + re-probe advertised
+	// models so the probe reads the NEW installation resolution.
+	if (refresh) afterRefresh();
+	return Response.json({ ...status, capability: effective }, { headers });
 }
 
 export { OPENCODE_ACP_MINIMUM_VERSION };

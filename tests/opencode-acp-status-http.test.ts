@@ -71,3 +71,34 @@ for (const headers of [{}, { origin: "http://localhost:3000", "sec-fetch-site": 
 	assert.equal(response.headers.get("cache-control"), "no-store");
 	assert.deepEqual(await response.json(), { ...status, capability: "pi" });
 });
+
+test("recheck probes models only after the binary refresh resolves", async () => {
+	const order: string[] = [];
+	const response = await respond(
+		new Request("http://localhost:3000/api/opencode-acp", { headers: { "x-learnharness-opencode-acp": "1", "x-learnharness-opencode-acp-recheck": "1" } }),
+		async () => { order.push("inspect"); return status; },
+		() => true, () => "acp",
+		() => { order.push("models"); },
+	);
+	assert.equal(response.status, 200);
+	assert.deepEqual(order, ["inspect", "models"]);
+});
+
+test("disabled recheck spawns no model probe and never inspects", async () => {
+	let probes = 0;
+	const response = await respond(
+		new Request("http://localhost:3000/api/opencode-acp", { headers: { "x-learnharness-opencode-acp": "1", "x-learnharness-opencode-acp-recheck": "1" } }),
+		async () => { probes++; return status; },
+		() => false, () => "pi",
+		() => { probes++; },
+	);
+	assert.equal(response.status, 403);
+	assert.equal(probes, 0);
+});
+
+test("plain GET does not re-probe models", async () => {
+	let models = 0;
+	const response = await respond(request(), async () => status, () => true, () => "acp", () => { models++; });
+	assert.equal(response.status, 200);
+	assert.equal(models, 0);
+});
