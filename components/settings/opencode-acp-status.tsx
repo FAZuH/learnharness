@@ -16,6 +16,7 @@ export function openCodeAcpStatusLabel(status: OpenCodeAcpStatus | null): string
 
 export function OpenCodeAcpInstallationStatus() {
 	const [enabled, setEnabled] = useState(false);
+	const [model, setModel] = useState<string | undefined>(undefined);
 	const [loaded, setLoaded] = useState(false);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -37,6 +38,7 @@ export function OpenCodeAcpInstallationStatus() {
 			const body = await response.json() as { settings: UserSettings | null };
 			if (!controller.signal.aborted) {
 				setEnabled(body.settings?.opencodeAcp?.enabled === true);
+				setModel(body.settings?.opencodeAcp?.model);
 				setLoaded(true);
 				setError(null);
 			}
@@ -58,12 +60,13 @@ export function OpenCodeAcpInstallationStatus() {
 		setError(null);
 		try {
 			const response = await fetch("/api/settings/opencodeAcp", { method: "PUT", headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ enabled: next }), signal: controller.signal });
+				body: JSON.stringify({ enabled: next, ...(model ? { model } : {}) }), signal: controller.signal });
 			if (!response.ok) throw new Error("settings write failed");
 			const body = await response.json() as { settings: UserSettings };
 			if (typeof body.settings?.opencodeAcp?.enabled !== "boolean") throw new Error("invalid settings response");
 			if (!controller.signal.aborted) {
 				setEnabled(body.settings.opencodeAcp.enabled);
+				setModel(body.settings.opencodeAcp.model);
 				notifySettingsSaved("opencodeAcp");
 			}
 		} catch {
@@ -121,7 +124,7 @@ export function OpenCodeAcpInstallationStatus() {
 				<span role="status" className="text-xs text-muted-foreground">{busy ? "Checking…" : openCodeAcpStatusLabel(status)}</span>
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="opencode-acp-check-again">Check again</Button>
 			</div>
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install OpenCode and sign in in your terminal (<code>opencode auth login</code> or <code>opencode acp --login</code>).</strong> LearnHarness starts it per teaching turn—no background process required. The model is OpenCode's own (or LH_ACP_MODEL when pinned).</p>
+			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install OpenCode and sign in in your terminal (<code>opencode auth login</code> or <code>opencode acp --login</code>).</strong> LearnHarness starts it per teaching turn—no background process required. Pick the teaching model from the composer model chip, or leave it OpenCode-managed; LH_ACP_MODEL pins it for every session.</p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Checks installation/version only—not authentication, model access, or quota. OpenCode controls billing. Requires v{OPENCODE_ACP_MINIMUM_VERSION}+. The LH_TEACH_DRIVER=pi environment variable, when set, overrides this toggle.</p>
 			<p className="text-xs leading-relaxed text-muted-foreground">Verify AI claims independently—they may be inaccurate, incomplete, misleading, or outdated.</p>
 		</>}

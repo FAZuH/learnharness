@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { CLAUDE_CODE_PROVIDER, sessionCacheHitRate, subscriptionLabels, subscriptionLabel, type cliContextWindowOf, type SessionPricing, type TurnUsage } from "@/src/core";
 import { formatTokens, formatUsd, planCostLabel, prettyModel } from "@/components/usage-format";
 import { ModelControl, catalogLimits, useModelCatalog } from "@/components/model-picker";
+import { OpenCodeModelControl } from "@/components/opencode-model-control";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
@@ -51,6 +52,7 @@ export function StatsBar({
 	leadingSlot,
 	onModelChange,
 	portalHostRef,
+	acpTeaching = false,
 }: {
 	turns: TurnUsage[];
 	contextTokens?: number | null;
@@ -66,6 +68,8 @@ export function StatsBar({
 	/** In a session, the unclipped page body keeps the panel in the same
 	 * paint and interaction stratum as the dock and newer session views. */
 	portalHostRef?: RefObject<HTMLElement | null>;
+	/** ACP teaching: the right-side control binds the OpenCode pin instead of the Pi model+thinking pills. The surface owns this truth. */
+	acpTeaching?: boolean;
 	/** The dictation strip (STT wave, 2026-09-17): the row's middle is dead
 	 *  space between the session data and the model control — the mic
 	 *  button lives there, and while recording the meter unfurls to fill
@@ -217,7 +221,7 @@ export function StatsBar({
 			{/* The model + thinking control — one controller for the conversation
 			    agents (prober/teacher); the record's `turns` above still folds
 			    the ACTUAL models billed, regardless of what the picker says. */}
-			<ModelControl chatId={chatId} onModelChange={modelChanged} />
+			{acpTeaching ? <OpenCodeModelControl onModelChange={modelChanged} /> : <ModelControl chatId={chatId} onModelChange={modelChanged} />}
 		</div>
 	);
 }

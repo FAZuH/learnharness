@@ -124,12 +124,3 @@ export function skipModelSetupGate(catalog: ModelCatalogResponse | undefined, te
 	return teaching && catalog?.teachingDriver === "acp";
 }
 
-/** The composer's model-source label, shown instead of the LH setup CTA when
- *  OpenCode owns the teaching model. */
-export function OpenCodeModelLabel() {
-	return (
-		<span data-testid="opencode-model-label" className="font-ui text-xs text-muted-foreground">
-			Model managed by OpenCode
-		</span>
-	);
-}
