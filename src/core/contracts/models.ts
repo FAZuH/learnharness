@@ -62,6 +62,10 @@ export interface ModelCatalogResponse {
 	 * providers where exposed by the host. This is not a guarantee that each
 	 * provider has currently selectable models; inspect models and keyPresent. */
 	providers: CatalogProvider[];
+	/** The configured teaching driver (opt-in via setting/env; pi unless ACP is enabled). ACP teaching runs on OpenCode,
+	 * which owns model and billing, so the composer drops LH model/key setup
+	 * gates for those sends. Optional: a payload without it keeps the gate. */
+	teachingDriver?: "acp" | "pi";
 }
 
 export type ModelCatalogRefreshOutcome = "updated" | "unchanged" | "no-providers";
