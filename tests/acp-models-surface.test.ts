@@ -249,3 +249,42 @@ describe("attempt-10 probe hardening", () => {
 		assert.equal(peeked.stale, true);
 	});
 });
+
+describe("attempt-11 auth-seed resolution", () => {
+	it("XDG unset: seeds from ~/.local/share/opencode (single-segment rule)", async (t) => {
+		const { tmp, spawnEnv } = fakeOpencode(t);
+		const home = path.join(tmp, "home");
+		const authDir = path.join(home, ".local", "share", "opencode");
+		fs.mkdirSync(authDir, { recursive: true });
+		fs.writeFileSync(path.join(authDir, "auth.json"), "HOME-AUTH");
+		fs.writeFileSync(path.join(authDir, "account.json"), "HOME-ACCOUNT");
+		const prevHome = env.HOME;
+		env.HOME = home;
+		delete env.XDG_DATA_HOME;
+		try {
+			const surface = await refreshOpenCodeAcpModels();
+			assert.equal(surface.available, true);
+			const seen = spawnEnv() as Record<string, unknown>;
+			assert.equal(seen.auth, "HOME-AUTH", "seeded from HOME fallback data home");
+		} finally {
+			if (prevHome === undefined) delete env.HOME; else env.HOME = prevHome;
+		}
+	});
+
+	it("no auth anywhere: probe still runs isolated and soft", async (t) => {
+		const { tmp, spawnEnv } = fakeOpencode(t);
+		const home = path.join(tmp, "empty-home");
+		fs.mkdirSync(home, { recursive: true });
+		const prevHome = env.HOME;
+		env.HOME = home;
+		delete env.XDG_DATA_HOME;
+		try {
+			const surface = await refreshOpenCodeAcpModels();
+			assert.equal(surface.available, true, "fake advertises regardless; seed absence is soft");
+			const seen = spawnEnv() as Record<string, unknown>;
+			assert.equal(seen.auth, null);
+		} finally {
+			if (prevHome === undefined) delete env.HOME; else env.HOME = prevHome;
+		}
+	});
+});

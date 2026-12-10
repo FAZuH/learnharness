@@ -138,7 +138,11 @@ export function resetOpenCodeAcpModelsCache(): void {
  *  the probe mirrors that auth boundary without ever writing the
  *  server's DB. Nothing is logged; absence is fine (fail-soft). */
 function seedProbeAuth(dir: string): void {
-	const serverData = process.env.XDG_DATA_HOME ?? path.join(os.homedir(), ".local", "share", "opencode");
+	// Single resolution rule mirroring opencode itself: XDG_DATA_HOME
+	// (unset/blank included) else ~/.local/share — then /opencode/<file>.
+	// Never double the opencode segment (the unset-XDG default path).
+	const xdg = process.env.XDG_DATA_HOME?.trim();
+	const serverData = xdg ? xdg : path.join(os.homedir(), ".local", "share");
 	for (const name of ["auth.json", "account.json"]) {
 		const src = path.join(serverData, "opencode", name);
 		try {
