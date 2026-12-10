@@ -122,7 +122,8 @@ export function OpenCodeAcpInstallationStatus() {
 	}, []);
 
 	const selectActive = useCallback(async (id: string | null) => {
-		await putSection({ enabled, ...(model ? { model } : {}), activeServiceId: id });
+		const section = await putSection({ enabled, ...(model ? { model } : {}), activeServiceId: id });
+		if (!section) throw new Error("settings write failed");
 		void refresh(true);
 	}, [enabled, model, putSection]);
 
@@ -136,13 +137,15 @@ export function OpenCodeAcpInstallationStatus() {
 		};
 		const exists = services.some((s) => s.id === draft.id);
 		const nextServices = exists ? services.map((s) => (s.id === draft.id ? entry : stripPasswordSet(s))) : [...services.map(stripPasswordSet), entry];
-		await putSection({ enabled, ...(model ? { model } : {}), services: nextServices, activeServiceId });
+		const section = await putSection({ enabled, ...(model ? { model } : {}), services: nextServices, activeServiceId });
+		if (!section) throw new Error("settings write failed");
 		void refresh(true);
 	}, [enabled, model, services, activeServiceId, putSection]);
 
 	const removeService = useCallback(async (id: string) => {
 		const nextServices = services.filter((s) => s.id !== id).map(stripPasswordSet);
-		await putSection({ enabled, ...(model ? { model } : {}), services: nextServices, activeServiceId: activeServiceId === id ? null : activeServiceId });
+		const section = await putSection({ enabled, ...(model ? { model } : {}), services: nextServices, activeServiceId: activeServiceId === id ? null : activeServiceId });
+		if (!section) throw new Error("settings write failed");
 		void refresh(true);
 	}, [enabled, model, services, activeServiceId, putSection]);
 
@@ -214,9 +217,9 @@ export function OpenCodeAcpInstallationStatus() {
 					<Button type="button" size="sm" variant="outline" className="cursor-pointer" disabled={!loaded || saving} aria-expanded={dropdownOpen} onClick={() => setDropdownOpen((o) => !o)} data-testid="opencode-acp-service-dropdown">{selectedLabel} ▾</Button>
 					{dropdownOpen && (
 						<MenuShell anchorRef={dropdownRef} testid="opencode-service-menu" onClose={() => { setDropdownOpen(false); return "closed"; }} preferredSide="down" menuClass="flex w-72 flex-col rounded-xl border bg-card p-2 text-xs shadow-xl">
-							<button type="button" className="rounded px-2 py-1.5 text-left hover:bg-muted" onClick={() => { setDropdownOpen(false); void selectActive(null); }} data-testid="opencode-service-pick-discovered">{discoveredLabel}</button>
+							<button type="button" className="rounded px-2 py-1.5 text-left hover:bg-muted" onClick={() => { setDropdownOpen(false); void selectActive(null).catch(() => { /* surfaced via panel error state */ }); }} data-testid="opencode-service-pick-discovered">{discoveredLabel}</button>
 							{services.map((svc) => (
-								<button key={svc.id} type="button" className="rounded px-2 py-1.5 text-left hover:bg-muted" onClick={() => { setDropdownOpen(false); void selectActive(svc.id); }} data-testid={"opencode-service-pick-" + svc.id}>{svc.name} — {hostOf(svc.baseUrl)}</button>
+								<button key={svc.id} type="button" className="rounded px-2 py-1.5 text-left hover:bg-muted" onClick={() => { setDropdownOpen(false); void selectActive(svc.id).catch(() => { /* surfaced via panel error state */ }); }} data-testid={"opencode-service-pick-" + svc.id}>{svc.name} — {hostOf(svc.baseUrl)}</button>
 							))}
 						</MenuShell>
 					)}

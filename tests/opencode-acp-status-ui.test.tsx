@@ -229,3 +229,19 @@ test("test connection saves first, then reports the probed service from status",
 	assert.ok(fx.putBodies.length >= 1, "draft saved before probing");
 	assert.match(document.querySelector('[data-testid="opencode-service-test-result"]')?.textContent ?? "", /Connected · 7 models/);
 });
+
+test("a16: test connection aborts on save failure — no probe, error surfaced (never false Connected)", async () => {
+	const svc = { id: "svc-probe", name: "Probe", baseUrl: "http://127.0.0.1:4444" };
+	const fx = fixture(async () => Response.json({ ...status("meets-minimum", "2.4.6"), services: [{ id: "svc-probe", name: "Probe", host: "127.0.0.1:4444", modelsAvailable: true, modelsCount: 7 }] }), true, true, {
+		version: 1,
+		opencodeAcp: { enabled: true, services: [svc], activeServiceId: null },
+	});
+	await mount();
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-manage"]')!.click());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-edit-svc-probe"]')!.click());
+	const probesBefore = fx.calls.filter((c) => c === "GET /api/opencode-acp").length;
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-test"]')!.click());
+	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not save/, "save failure surfaced as error");
+	assert.ok(!document.querySelector('[data-testid="opencode-service-test-result"]'), "no Connected result on failed save");
+	assert.equal(fx.calls.filter((c) => c === "GET /api/opencode-acp").length, probesBefore, "no status probe after the failed save");
+});
