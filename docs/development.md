@@ -49,6 +49,12 @@ Nonsecret settings are deltas in `<data root>/settings.json`; absent values reso
 | Variable | Purpose |
 | --- | --- |
 | `LH_DATA_DIR` | Mutable chats/jobs/graph/settings/prompts; default repo `data/`. |
+| `LH_TEACH_DRIVER` | Teaching-turn driver opt-in: `acp` enables the OpenCode ACP driver, `pi` forces pi (wins over the setting). Unset: the `opencodeAcp.enabled` setting decides; absent means pi. |
+| `LH_OPENCODE_BIN` | Explicit opencode binary path for ACP discovery (exclusive override; fails closed when unusable). |
+| `LH_ACP_MODEL` | Pin ACP session model to an advertised model id (waited on via async config updates); unset = OpenCode default. |
+| `LH_ACP_SESSION_ROOT` | Per-chat ACP workspace/config cache root; default `<tmp>/learnharness-acp`. Owner-only files, deleted on session release. |
+| `LH_ACP_PROMPT_TIMEOUT_MS` | Positive ms deadline for ACP prompts/steering; default 600000. |
+| `LH_ACP_START_TIMEOUT_MS` | Positive ms deadline for the ACP start sequence (initialize/session-new/set_config_option); default 30000. |
 | `LH_AUTH_FILE` | Keys/custom-endpoint binding; default repo-root `auth.json`, outside `data/`. |
 | Provider API-key variables | Optional, selected-provider dependent; UI names are in `src/core/auth-keys.ts`. |
 | `TAVILY_API_KEY`, `BRAVE_API_KEY`, `EXA_API_KEY`, `FIRECRAWL_API_KEY`, `OLLAMA_API_KEY` | Optional search adapters. Without a Settings pin, the first keyed engine wins: Tavily → Brave → Exa → Firecrawl → Ollama. A pinned engine requires its own key; no silent fallback. Ollama search is hosted at ollama.com, not a local model server. Page fetching is independent; research can fetch known URLs without a search key. |
