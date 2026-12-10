@@ -30,6 +30,9 @@ interface FakeApi {
 	setRows: (rows: unknown[]) => void;
 	setStatus: (n: number) => void;
 	setDelayMs: (n: number) => void;
+	/** Emulate the live service's location-scoped snapshot: when true, a
+	 *  request WITH a location param answers an empty (unsettled) list. */
+	setLocationSensitive: (b: boolean) => void;
 	close: () => Promise<void>;
 }
 
@@ -37,11 +40,13 @@ async function startFakeApi(t: TestContext): Promise<FakeApi> {
 	let rows: unknown[] = [];
 	let status = 200;
 	let delayMs = 0;
+	let locationSensitive = false;
 	const api: FakeApi = {
 		baseUrl: "", modelRequests: 0, defaultRequests: 0, authSeen: null, locationSeen: null,
 		setRows: (r) => { rows = r; },
 		setStatus: (n) => { status = n; },
 		setDelayMs: (n) => { delayMs = n; },
+		setLocationSensitive: (b) => { locationSensitive = b; },
 		close: async () => {},
 	};
 	const server = http.createServer((req, res) => {
@@ -56,7 +61,8 @@ async function startFakeApi(t: TestContext): Promise<FakeApi> {
 		api.modelRequests++;
 		api.authSeen = req.headers.authorization ?? null;
 		api.locationSeen = url.searchParams.get("location[directory]");
-		const respond = () => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ location: { directory: api.locationSeen }, data: rows })); };
+		const effectiveRows = locationSensitive && api.locationSeen !== null ? [] : rows;
+		const respond = () => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ location: { directory: api.locationSeen }, data: effectiveRows })); };
 		if (delayMs > 0) setTimeout(respond, delayMs); else respond();
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -130,7 +136,7 @@ describe("picker source = GET /api/model", () => {
 		assert.equal(surface.models[2]?.image, false);
 		assert.equal(surface.defaultModel, MUSE);
 		assert.equal(api.authSeen, "Basic " + Buffer.from("opencode:" + PW).toString("base64"));
-		assert.ok(api.locationSeen?.endsWith("model-location"), "LH-owned location sent, got " + api.locationSeen);
+		assert.equal(api.locationSeen, null, "no invented scratch location by default (attempt 18), got " + api.locationSeen);
 	});
 
 	it("cache: second peek/catalog within TTL does not re-request", async (t) => {
@@ -288,3 +294,42 @@ describe("opencodeAcp settings body + round-trip (incl http override)", () => {
 	});
 });
 
+
+describe("location semantics (attempt 18)", () => {
+	it("default: no location param is sent and no scratch dir is created", async (t) => {
+		const api = await startFakeApi(t);
+		const { tmp } = setupEnv(t);
+		const { refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } = await import("../src/agent/acp/models.ts");
+		api.setRows([row("muse-ember-1.1-free", "opencode")]);
+		resetOpenCodeAcpModelsCache();
+		await refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
+		assert.equal(api.locationSeen, null, "no location[directory] param by default, got " + api.locationSeen);
+		assert.equal(fs.existsSync(path.join(tmp, "sessions", "model-location")), false, "scratch location dir never created");
+	});
+
+	it("explicit locationDirectory is sent as the location param", async (t) => {
+		const api = await startFakeApi(t);
+		const { tmp } = setupEnv(t);
+		const { refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } = await import("../src/agent/acp/models.ts");
+		const loc = path.join(tmp, "sessions", "declared-loc");
+		fs.mkdirSync(loc, { recursive: true });
+		api.setRows([row("muse-ember-1.1-free", "opencode")]);
+		resetOpenCodeAcpModelsCache();
+		await refreshOpenCodeAcpModels({ services: [{ id: "svc-loc", name: "Loc", baseUrl: api.baseUrl, locationDirectory: loc }], activeServiceId: "svc-loc" });
+		assert.equal(api.locationSeen, loc, "configured location is sent verbatim");
+	});
+
+	it("regression shape: a service that only answers the default location still yields models", async (t) => {
+		const api = await startFakeApi(t);
+		setupEnv(t);
+		const { refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } = await import("../src/agent/acp/models.ts");
+		// The live desktop service answers location-scoped snapshots: a pinned
+		// directory it has not settled returns an EMPTY list. Emulate that shape.
+		api.setRows([row("muse-ember-1.1-free", "opencode")]);
+		api.setLocationSensitive(true);
+		resetOpenCodeAcpModelsCache();
+		const surface = await refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
+		assert.equal(surface.available, true, "default request is not location-scoped, so it sees the settled list");
+		assert.deepEqual(surface.models.map((m) => m.id), [MUSE]);
+	});
+});

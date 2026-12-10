@@ -24,7 +24,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { resolveOpenCodeService, type ResolveOpenCodeServiceInput, type OpenCodeServicePasswords } from "./service.ts";
-import { sessionRoot } from "./teacher-session.ts";
 
 export interface AdvertisedOpenCodeModel {
 	/** Tier-qualified join key: providerID + "/" + id. */
@@ -178,14 +177,19 @@ export async function probeOpenCodeServiceModels(input: ResolveOpenCodeServiceIn
 async function fetchSurface(input?: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords): Promise<OpenCodeAcpModelSurface> {
 	const resolved = resolveOpenCodeService(input, passwords);
 	if (!resolved) return EMPTY;
-	const location = resolved.locationDirectory ?? path.join(sessionRoot(), "model-location");
-	try { fs.mkdirSync(location, { recursive: true }); } catch { /* location may be a declared existing dir */ }
+	// Attempt 18: no explicit location => send NO location param. The server
+	// default is the user's real service instance; an invented scratch dir is a
+	// location-scoped snapshot that answers EMPTY until it settles (live bug:
+	// status probe 34 models, catalog 0). A configured location is honored
+	// (contained per the attempt-14 policy) and only then created.
+	const location = resolved.locationDirectory;
+	if (location) { try { fs.mkdirSync(location, { recursive: true }); } catch { /* location may be a declared existing dir */ } }
 	const timeoutMs = resolved.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const headers: Record<string, string> = { Accept: "application/json" };
 	if (resolved.password) headers.Authorization = "Basic " + Buffer.from(resolved.username + ":" + resolved.password).toString("base64");
 	const withLocation = (suffix: string) => {
 		const url = new URL(resolved.baseUrl + suffix);
-		url.searchParams.set("location[directory]", location);
+		if (location) url.searchParams.set("location[directory]", location);
 		return url.toString();
 	};
 	try {
