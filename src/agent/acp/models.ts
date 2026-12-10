@@ -23,7 +23,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { resolveOpenCodeService, type OpenCodeAcpHttpSettings } from "./service.ts";
+import { resolveOpenCodeService, type ResolveOpenCodeServiceInput, type OpenCodeServicePasswords } from "./service.ts";
 import { sessionRoot } from "./teacher-session.ts";
 
 export interface AdvertisedOpenCodeModel {
@@ -73,14 +73,14 @@ function fresh(entry: CacheEntry | undefined): boolean {
  *  overwrites last-good: it is served marked stale. First-ever peek
  *  (nothing cached, fetch in flight) reports pending, distinct from a
  *  settled-unavailable fetch. */
-export function peekOpenCodeAcpModels(enabled: boolean, http?: OpenCodeAcpHttpSettings): OpenCodeAcpModelSurface {
+export function peekOpenCodeAcpModels(enabled: boolean, input?: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords): OpenCodeAcpModelSurface {
 	if (!enabled) return EMPTY;
 	if (!cache) {
-		void refreshOpenCodeAcpModels(http);
+		void refreshOpenCodeAcpModels(input, passwords);
 		return inflight ? { ...EMPTY, pending: true } : EMPTY;
 	}
 	const stale = !fresh(cache) || (cache.failAt !== undefined && cache.failAt > cache.at);
-	if (!fresh(cache) && !(cache.failAt !== undefined && Date.now() - cache.failAt < FAILURE_TTL_MS)) void refreshOpenCodeAcpModels(http);
+	if (!fresh(cache) && !(cache.failAt !== undefined && Date.now() - cache.failAt < FAILURE_TTL_MS)) void refreshOpenCodeAcpModels(input, passwords);
 	return stale ? { ...cache, stale: true } : cache;
 }
 
@@ -89,10 +89,10 @@ export function peekOpenCodeAcpModels(enabled: boolean, http?: OpenCodeAcpHttpSe
  *  (marked stale) instead of overwriting it with unavailable. The
  *  dedupe slot is generation-tokened: a settling older fetch never
  *  clears a newer fetch's slot. */
-export function refreshOpenCodeAcpModels(http?: OpenCodeAcpHttpSettings): Promise<OpenCodeAcpModelSurface> {
+export function refreshOpenCodeAcpModels(input?: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords): Promise<OpenCodeAcpModelSurface> {
 	if (inflight) return inflight;
 	const gen = generation;
-	const p: Promise<OpenCodeAcpModelSurface> = fetchSurface(http).then((surface) => {
+	const p: Promise<OpenCodeAcpModelSurface> = fetchSurface(input, passwords).then((surface) => {
 		if (gen !== generation) return surface;
 		if (surface.available) { cache = { ...surface, at: Date.now() }; return surface; }
 		if (cache?.available) { cache = { ...cache, failAt: Date.now() }; return { ...cache, stale: true }; }
@@ -161,8 +161,22 @@ function parseDefaultModel(body: unknown): string | undefined {
 	return undefined;
 }
 
-async function fetchSurface(http?: OpenCodeAcpHttpSettings): Promise<OpenCodeAcpModelSurface> {
-	const resolved = resolveOpenCodeService(http);
+/** One-shot per-service health probe for the status summary (no cache):
+ *  resolves the given entry as active and fetches its model list with a
+ *  short cap. Fail-soft {available:false,count:0} on any error/timeout. */
+export async function probeOpenCodeServiceModels(input: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords, timeoutMs = 2500): Promise<{ available: boolean; count: number }> {
+	try {
+		const surface = await Promise.race([
+			fetchSurface(input, passwords),
+			new Promise<OpenCodeAcpModelSurface>((resolve) => setTimeout(() => resolve(EMPTY), timeoutMs)),
+		]);
+		return { available: surface.available, count: surface.available ? surface.models.length : 0 };
+	} catch {
+		return { available: false, count: 0 };
+	}
+}
+async function fetchSurface(input?: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords): Promise<OpenCodeAcpModelSurface> {
+	const resolved = resolveOpenCodeService(input, passwords);
 	if (!resolved) return EMPTY;
 	const location = resolved.locationDirectory ?? path.join(sessionRoot(), "model-location");
 	try { fs.mkdirSync(location, { recursive: true }); } catch { /* location may be a declared existing dir */ }

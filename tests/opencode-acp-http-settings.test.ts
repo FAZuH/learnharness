@@ -54,7 +54,8 @@ test("password at rest: settings.json never contains the secret; auth store does
 		assert.equal(fs.statSync(SETTINGS_FILE).mode & 0o777, 0o600, "settings.json 0600 after write");
 	}
 	const record = readSettings();
-	assert.equal(record?.opencodeAcp?.http?.baseUrl, BASE);
+	assert.equal(record?.opencodeAcp?.services?.[0]?.baseUrl, BASE, "migrated legacy override is services[0]");
+	assert.equal(record?.opencodeAcp?.activeServiceId, "legacy-override");
 	assert.equal((record?.opencodeAcp?.http as { password?: string } | undefined)?.password, undefined);
 });
 
@@ -64,9 +65,9 @@ test("chip-shaped PUT {enabled,model} preserves override http + credential", asy
 	const res = await put({ enabled: true, model: "opencode/muse-ember-1.1-free" });
 	assert.equal(res.status, 200);
 	const record = readSettings();
-	assert.equal(record?.opencodeAcp?.http?.baseUrl, BASE, "http block preserved");
+	assert.equal(record?.opencodeAcp?.services?.[0]?.baseUrl, BASE, "override preserved as services entry");
 	assert.equal(authStore.authVars()[KEY], SECRET, "credential preserved");
-	const resolved = resolveOpenCodeService(record?.opencodeAcp?.http, authStore.authVars()[KEY] as string | undefined);
+	const resolved = resolveOpenCodeService({ http: record?.opencodeAcp?.http, services: record?.opencodeAcp?.services, activeServiceId: record?.opencodeAcp?.activeServiceId }, { legacy: authStore.authVars()[KEY] as string | undefined });
 	assert.equal(resolved?.password, SECRET, "resolution still authenticates");
 });
 
@@ -76,7 +77,7 @@ test("toggle-shaped PUT with http fields but no password preserves credential", 
 	const res = await put({ enabled: false, model: "opencode/muse-ember-1.1-free", http: { baseUrl: BASE, username: "opencode" } });
 	assert.equal(res.status, 200);
 	assert.equal(authStore.authVars()[KEY], SECRET);
-	assert.equal(readSettings()?.opencodeAcp?.http?.baseUrl, BASE);
+	assert.equal(readSettings()?.opencodeAcp?.services?.[0]?.baseUrl, BASE);
 });
 
 test("blank-password advanced save preserves credential; new password replaces", async (t) => {
@@ -94,7 +95,7 @@ test("password:null clears ONLY the credential, sibling http retained", async (t
 	const res = await put({ enabled: true, http: { baseUrl: BASE, password: null } });
 	assert.equal(res.status, 200);
 	assert.equal(authStore.authVars()[KEY], undefined, "credential cleared");
-	assert.equal(readSettings()?.opencodeAcp?.http?.baseUrl, BASE, "baseUrl retained");
+	assert.equal(readSettings()?.opencodeAcp?.services?.[0]?.baseUrl, BASE, "baseUrl retained (migrated entry)");
 });
 
 test("http:null clears the entire override (block + credential)", async (t) => {
@@ -112,8 +113,8 @@ test("GET echo: passwordSet only, secret never serialized", async (t) => {
 	const res = await GET();
 	const text = await res.text();
 	assert.ok(!text.includes(SECRET), "GET must not echo the secret");
-	const body = JSON.parse(text) as { settings: { opencodeAcp?: { http?: { passwordSet?: boolean; password?: string } } } } | null;
-	assert.equal(body?.settings?.opencodeAcp?.http?.passwordSet, true);
+	const body = JSON.parse(text) as { settings: { opencodeAcp?: { http?: { passwordSet?: boolean; password?: string }; services?: Array<{ passwordSet?: boolean }> } } } | null;
+	assert.equal(body?.settings?.opencodeAcp?.services?.[0]?.passwordSet, true, "passwordSet derived per service");
 	assert.equal(body?.settings?.opencodeAcp?.http?.password, undefined);
 });
 

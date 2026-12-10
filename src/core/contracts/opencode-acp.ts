@@ -11,6 +11,13 @@ export interface OpenCodeAcpStatus {
 	baseUrlHost?: string;
 	/** Whether an advertised model set is currently available from the resolved service. */
 	modelsAvailable?: boolean;
+	/** Active configured service id, or null = auto-discovered default. */
+	activeServiceId?: string | null;
+	serviceCount?: number;
+	/** Per-service summary (no credentials). modelsAvailable present only when probed (enabled path). */
+	services?: Array<{ id: string; name: string; host: string; passwordSet?: boolean; modelsAvailable?: boolean; modelsCount?: number }>;
+	/** Discovered desktop service summary when a registry entry resolves. */
+	discovered?: { host: string; modelsAvailable?: boolean; modelsCount?: number };
 }
 
 /** Minimum verified OpenCode version for the ACP teaching driver (session

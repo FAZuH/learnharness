@@ -28,7 +28,7 @@ import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 import { authStore } from "./auth.ts";
-import { OPENCODE_ACP_SERVICE_PASSWORD_KEY } from "../core/settings.ts";
+import { OPENCODE_ACP_SERVICE_PASSWORD_KEY, OPENCODE_ACP_LEGACY_SERVICE_ID, openCodeAcpServicePasswordKey } from "../core/settings.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
@@ -114,6 +114,15 @@ function migrateLegacyAcpPassword(record: unknown): void {
 	try {
 		const legacy = extractLegacyAcpPassword(record);
 		if (legacy && !authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY]) authStore.setAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY, legacy);
+		// Attempt-15: also mirror into the migrated service's per-id key when
+		// a legacy http override is present (sanitizer synthesizes the entry).
+		const section = (record as { opencodeAcp?: { http?: { baseUrl?: unknown }; services?: Array<{ id?: unknown }> } })?.opencodeAcp;
+		const hasLegacyEntry = typeof section?.http?.baseUrl === "string" && section.http.baseUrl.trim() || section?.services?.some((svc) => svc.id === OPENCODE_ACP_LEGACY_SERVICE_ID);
+		if (hasLegacyEntry) {
+			const perId = openCodeAcpServicePasswordKey(OPENCODE_ACP_LEGACY_SERVICE_ID);
+			const source = legacy ?? (authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined);
+			if (source && !authStore.authVars()[perId]) authStore.setAuthVar(perId, source);
+		}
 	} catch { /* fail-soft: sanitizer still strips the field from the record */ }
 }
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {

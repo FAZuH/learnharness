@@ -74,16 +74,46 @@ export function openCodeAcpLocationContained(loc: string): boolean {
 	return resolved === root || resolved.startsWith(root + path.sep);
 }
 
-export function resolveOpenCodeService(http: OpenCodeAcpHttpSettings | undefined, authPassword?: string): ResolvedOpenCodeService | undefined {
-	const baseUrl = http?.baseUrl ? normalizeBaseUrl(http.baseUrl) : undefined;
+export interface ResolveOpenCodeServiceInput {
+	http?: OpenCodeAcpHttpSettings;
+	services?: Array<{ id: string; name: string; baseUrl: string; username?: string; locationDirectory?: string; timeoutMs?: number }>; 
+	activeServiceId?: string | null;
+}
+
+export interface OpenCodeServicePasswords {
+	legacy?: string;
+	byId?: (id: string) => string | undefined;
+}
+
+const LEGACY_OVERRIDE_ID = "legacy-override";
+
+export function resolveOpenCodeService(input?: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords): ResolvedOpenCodeService | undefined {
+	const active = input?.activeServiceId ? input.services?.find((svc) => svc.id === input.activeServiceId) : undefined;
+	if (active) {
+		const baseUrl = normalizeBaseUrl(active.baseUrl);
+		if (baseUrl) {
+			const password = passwords?.byId?.(active.id) ?? (active.id === LEGACY_OVERRIDE_ID ? passwords?.legacy : undefined);
+			return {
+				baseUrl,
+				source: "override",
+				username: active.username?.trim() || "opencode",
+				...(password ? { password } : {}),
+				...(active.locationDirectory?.trim() && openCodeAcpLocationContained(active.locationDirectory.trim()) ? { locationDirectory: active.locationDirectory.trim() } : {}),
+				...(typeof active.timeoutMs === "number" ? { timeoutMs: active.timeoutMs } : {}),
+			};
+		}
+	}
+	const baseUrl = input?.http?.baseUrl ? normalizeBaseUrl(input.http.baseUrl) : undefined;
+	const legacyHttp = baseUrl ? input!.http! : undefined;
 	if (baseUrl) {
+		const http = legacyHttp!;
 		return {
 			baseUrl,
 			source: "override",
-			username: http?.username?.trim() || "opencode",
-			...((http?.password ?? authPassword) ? { password: (http?.password ?? authPassword) as string } : {}),
-			...(http?.locationDirectory?.trim() && openCodeAcpLocationContained(http.locationDirectory.trim()) ? { locationDirectory: http.locationDirectory.trim() } : {}),
-			...(typeof http?.timeoutMs === "number" ? { timeoutMs: http.timeoutMs } : {}),
+			username: http.username?.trim() || "opencode",
+			...((http.password ?? passwords?.legacy) ? { password: (http.password ?? passwords?.legacy) as string } : {}),
+			...(http.locationDirectory?.trim() && openCodeAcpLocationContained(http.locationDirectory.trim()) ? { locationDirectory: http.locationDirectory.trim() } : {}),
+			...(typeof http.timeoutMs === "number" ? { timeoutMs: http.timeoutMs } : {}),
 		};
 	}
 	const discovered = discoverOpenCodeService();
@@ -93,11 +123,8 @@ export function resolveOpenCodeService(http: OpenCodeAcpHttpSettings | undefined
 		source: "discovered",
 		username: "opencode",
 		...(discovered.password ? { password: discovered.password } : {}),
-		...(http?.locationDirectory?.trim() && openCodeAcpLocationContained(http.locationDirectory.trim()) ? { locationDirectory: http.locationDirectory.trim() } : {}),
-		...(typeof http?.timeoutMs === "number" ? { timeoutMs: http.timeoutMs } : {}),
 	};
 }
-
 /** Host:port only — safe for status/catalog surfaces (never credentials). */
 export function serviceHostLabel(service: ResolvedOpenCodeService): string {
 	try { return new URL(service.baseUrl).host; } catch { return service.baseUrl; }

@@ -3,11 +3,11 @@ import { OPENCODE_ACP_MINIMUM_VERSION, type OpenCodeAcpStatus } from "../core/co
 import { initAuthEnv } from "./keys.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 import { teachingDriverCapability } from "./teaching-driver-capability.ts";
-import { peekOpenCodeAcpModels, refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } from "../agent/acp/models.ts";
-import { resolveOpenCodeService, serviceHostLabel, openCodeAcpLocationContained } from "../agent/acp/service.ts";
+import { peekOpenCodeAcpModels, probeOpenCodeServiceModels, refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } from "../agent/acp/models.ts";
+import { resolveOpenCodeService, serviceHostLabel, openCodeAcpLocationContained, discoverOpenCodeService } from "../agent/acp/service.ts";
 export { openCodeAcpLocationContained };
 import { authStore } from "../store/auth.ts";
-import { OPENCODE_ACP_SERVICE_PASSWORD_KEY } from "../core/settings.ts";
+import { OPENCODE_ACP_SERVICE_PASSWORD_KEY, openCodeAcpServicePasswordKey } from "../core/settings.ts";
 import { settingsStore } from "../store/settings.ts";
 
 /** The Settings status seam: initialize provenance before any child env is copied. */
@@ -31,7 +31,7 @@ export async function openCodeAcpInstallationResponse(
 	inspect = openCodeAcpInstallationStatus,
 	enabled = () => teachingDriverCapability() === "acp",
 	capability = openCodeAcpCapability,
-	afterRefresh: () => void = () => { resetOpenCodeAcpModelsCache(); void refreshOpenCodeAcpModels({ ...settingsStore.readSettings()?.opencodeAcp?.http, password: authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined }); },
+	afterRefresh: () => void = () => { resetOpenCodeAcpModelsCache(); const section = settingsStore.readSettings()?.opencodeAcp; void refreshOpenCodeAcpModels({ http: section?.http, services: section?.services, activeServiceId: section?.activeServiceId }, { legacy: authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined, byId: (id) => authStore.authVars()[openCodeAcpServicePasswordKey(id)] as string | undefined }); },
 ): Promise<Response> {
 	const origin = subscriptionRequestOrigin(request);
 	const supplied = request.headers.get("origin");
@@ -46,18 +46,53 @@ export async function openCodeAcpInstallationResponse(
 	const effective = capability();
 	const svcHttp = settingsStore.readSettings()?.opencodeAcp?.http;
 	const svcPassword = authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined;
-	const resolved = resolveOpenCodeService(svcHttp, svcPassword);
+	const resolved = resolveOpenCodeService({ http: svcHttp, services: settingsStore.readSettings()?.opencodeAcp?.services, activeServiceId: settingsStore.readSettings()?.opencodeAcp?.activeServiceId }, { legacy: svcPassword, byId: (id) => authStore.authVars()[openCodeAcpServicePasswordKey(id)] as string | undefined });
+	const svcSection = settingsStore.readSettings()?.opencodeAcp;
+	const svcPasswords = { legacy: svcPassword, byId: (id: string) => authStore.authVars()[openCodeAcpServicePasswordKey(id)] as string | undefined };
+	const servicesSummary = (svcSection?.services ?? []).map((svc) => ({
+		id: svc.id,
+		name: svc.name,
+		host: serviceHostLabel(resolveOpenCodeService({ services: [svc], activeServiceId: svc.id }, svcPasswords) ?? { baseUrl: svc.baseUrl, source: "override", username: "opencode" }),
+		passwordSet: svcPasswords.byId(svc.id) !== undefined || (svc.id === "legacy-override" && svcPasswords.legacy !== undefined),
+	}));
+	const discoveredReg = discoverOpenCodeService();
+
 	const serviceFields = {
 		source: (resolved?.source ?? "none") as "override" | "discovered" | "none",
 		...(resolved ? { baseUrlHost: serviceHostLabel(resolved) } : {}),
-		modelsAvailable: effective === "acp" ? peekOpenCodeAcpModels(true, { ...svcHttp, password: svcPassword }).available : false,
+		modelsAvailable: effective === "acp" ? peekOpenCodeAcpModels(true, { http: svcHttp, services: svcSection?.services, activeServiceId: svcSection?.activeServiceId }, svcPasswords).available : false,
+		activeServiceId: svcSection?.activeServiceId ?? null,
+		serviceCount: servicesSummary.length,
+		services: servicesSummary,
+		...(discoveredReg ? { discovered: { host: "127.0.0.1:" + discoveredReg.port } } : {}),
 	};
 	if (!enabled()) return Response.json({ error: "OpenCode ACP is disabled.", capability: effective, ...serviceFields }, { status: 403, headers });
 	const status = await inspect(refresh);
 	// Only after the binary refresh resolves: reset + re-probe advertised
 	// models so the probe reads the NEW installation resolution.
 	if (refresh) afterRefresh();
-	return Response.json({ ...status, capability: effective, ...serviceFields }, { headers });
+	const probedServices = await Promise.all(servicesSummary.map(async (svc) => {
+		const entry = svcSection?.services?.find((candidate) => candidate.id === svc.id);
+		if (!entry) return svc;
+		const health = await probeOpenCodeServiceModels({ services: [entry], activeServiceId: entry.id }, svcPasswords);
+		return { ...svc, modelsAvailable: health.available, modelsCount: health.count };
+	}));
+	let probedDiscovered: { host: string; modelsAvailable: boolean; modelsCount: number } | undefined;
+	if (discoveredReg) {
+		const dh = await probeOpenCodeServiceModels({}, undefined);
+		probedDiscovered = { host: "127.0.0.1:" + discoveredReg.port, modelsAvailable: dh.available, modelsCount: dh.count };
+	}
+	return Response.json({ ...status, capability: effective, ...serviceFields, services: probedServices, ...(probedDiscovered ? { discovered: probedDiscovered } : {}) }, { headers });
 }
 
 export { OPENCODE_ACP_MINIMUM_VERSION };
+
+/** Switch invalidation (attempt 15): drop the models cache and re-fetch
+ *  through the NEW resolution immediately (called by the settings route
+ *  after an opencodeAcp write that changed services/active/http). */
+export function invalidateOpenCodeAcpModels(): void {
+	resetOpenCodeAcpModelsCache();
+	const section = settingsStore.readSettings()?.opencodeAcp;
+	void refreshOpenCodeAcpModels({ http: section?.http, services: section?.services, activeServiceId: section?.activeServiceId }, { legacy: authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined, byId: (id) => authStore.authVars()[openCodeAcpServicePasswordKey(id)] as string | undefined });
+}
+

@@ -42,7 +42,7 @@ function connectionModel(provider: string, id: string): Model<Api> | undefined {
 }
 function connectionProviderIds(): string[] { return [...piModels().getProviders().map((p) => p.id), "chatgpt", ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)]; }
 import { authStore } from "../store/auth.ts";
-import { OPENCODE_ACP_SERVICE_PASSWORD_KEY } from "../core/settings.ts";
+import { OPENCODE_ACP_SERVICE_PASSWORD_KEY, openCodeAcpServicePasswordKey } from "../core/settings.ts";
 import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -225,7 +225,8 @@ export function catalogContextLimits(): Map<string, number> {
  *  stale) + the effective pin resolution. OpenCode owns billing, so
  *  entries carry cost null (the menu reads "Unpriced", never fake $0). */
 function teachingDriverModelsSurface(): TeachingDriverModels {
-	const surface = peekOpenCodeAcpModels(true, { ...settingsStore.readSettings()?.opencodeAcp?.http, password: authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined });
+	const svcSection = settingsStore.readSettings()?.opencodeAcp;
+	const surface = peekOpenCodeAcpModels(true, { http: svcSection?.http, services: svcSection?.services, activeServiceId: svcSection?.activeServiceId }, { legacy: authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined, byId: (id) => authStore.authVars()[openCodeAcpServicePasswordKey(id)] as string | undefined });
 	const pin = acpEffectivePin();
 	return {
 		models: surface.models.map((m) => ({

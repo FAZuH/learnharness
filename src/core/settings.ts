@@ -557,7 +557,7 @@ export interface UserSettings {
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	/** Explicit app-wide opt-in for the OpenCode ACP teaching driver; absent/invalid is off. */
-	opencodeAcp?: { enabled?: boolean; model?: string; http?: OpenCodeAcpHttpStored };
+	opencodeAcp?: { enabled?: boolean; model?: string; http?: OpenCodeAcpHttpStored; services?: OpenCodeAcpServiceStored[]; activeServiceId?: string | null };
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -950,6 +950,31 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
 /** Auth-store key for the Advanced OpenCode service password (attempt 14: secrets live in auth.json, never in this record). */
 export const OPENCODE_ACP_SERVICE_PASSWORD_KEY = "OPENCODE_ACP_SERVICE_PASSWORD";
 
+/** One named OpenCode service (attempt 15): non-secret fields only — the
+ *  password lives in the auth store under openCodeAcpServicePasswordKey(id).
+ *  `passwordSet` is a response-only derived flag (never persisted). */
+export interface OpenCodeAcpServiceStored {
+	id: string;
+	name: string;
+	baseUrl: string;
+	username?: string;
+	locationDirectory?: string;
+	timeoutMs?: number;
+	passwordSet?: boolean;
+}
+
+/** Stable id of the migrated legacy single override (attempt 13/14 http). */
+export const OPENCODE_ACP_LEGACY_SERVICE_ID = "legacy-override";
+
+/** Per-service auth-store key for the service password. */
+export function openCodeAcpServicePasswordKey(id: string): string {
+	return OPENCODE_ACP_SERVICE_PASSWORD_KEY + "_" + id.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
+}
+
+/** Service id shape accepted from clients (uuids and legacy id included). */
+export function isOpenCodeAcpServiceId(id: unknown): id is string {
+	return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id);
+}
 export interface OpenCodeAcpHttpStored {
 	baseUrl?: string;
 	username?: string;
@@ -959,22 +984,68 @@ export interface OpenCodeAcpHttpStored {
 
 /** opencodeAcp section sanitizer: enabled must be boolean; model (the UI
  *  pin) a non-empty string. Invalid fields drop; both invalid = {}. */
+function sanitizeAcpService(raw: unknown): OpenCodeAcpServiceStored | undefined {
+	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const h = raw as Record<string, unknown>;
+	if (!isOpenCodeAcpServiceId(h.id)) return undefined;
+	if (typeof h.name !== "string" || !h.name.trim() || h.name.length > 100) return undefined;
+	if (typeof h.baseUrl !== "string" || !h.baseUrl.trim() || h.baseUrl.length > 500) return undefined;
+	let validUrl = false;
+	try { const u = new URL(h.baseUrl.trim()); validUrl = u.protocol === "http:" || u.protocol === "https:"; } catch { validUrl = false; }
+	if (!validUrl) return undefined;
+	const svc: OpenCodeAcpServiceStored = { id: h.id, name: h.name.trim(), baseUrl: h.baseUrl.trim() };
+	if (typeof h.username === "string" && h.username.trim() && h.username.length <= 100) svc.username = h.username.trim();
+	if (typeof h.locationDirectory === "string" && h.locationDirectory.trim() && h.locationDirectory.length <= 1000) svc.locationDirectory = h.locationDirectory.trim();
+	if (typeof h.timeoutMs === "number" && Number.isInteger(h.timeoutMs) && h.timeoutMs >= 100 && h.timeoutMs <= 120000) svc.timeoutMs = h.timeoutMs;
+	return svc;
+}
+
 function opencodeAcpSection(raw: Record<string, unknown>): UserSettings["opencodeAcp"] {
 	const out: NonNullable<UserSettings["opencodeAcp"]> = {};
 	if (typeof raw.enabled === "boolean") out.enabled = raw.enabled;
 	if (typeof raw.model === "string" && raw.model.trim() && raw.model.length <= 200) out.model = raw.model.trim();
 	const httpRaw = raw.http;
+	let http: OpenCodeAcpHttpStored | undefined;
 	if (httpRaw !== null && typeof httpRaw === "object" && !Array.isArray(httpRaw)) {
 		const h = httpRaw as Record<string, unknown>;
-		const http: OpenCodeAcpHttpStored = {};
-		if (typeof h.baseUrl === "string" && h.baseUrl.trim() && h.baseUrl.length <= 500) http.baseUrl = h.baseUrl.trim();
-		if (typeof h.username === "string" && h.username.trim() && h.username.length <= 100) http.username = h.username.trim();
-		if (typeof h.locationDirectory === "string" && h.locationDirectory.trim() && h.locationDirectory.length <= 1000) http.locationDirectory = h.locationDirectory.trim();
-		if (typeof h.timeoutMs === "number" && Number.isInteger(h.timeoutMs) && h.timeoutMs >= 100 && h.timeoutMs <= 120000) http.timeoutMs = h.timeoutMs;
-		if (Object.keys(http).length) out.http = http;
+		const parsed: OpenCodeAcpHttpStored = {};
+		if (typeof h.baseUrl === "string" && h.baseUrl.trim() && h.baseUrl.length <= 500) parsed.baseUrl = h.baseUrl.trim();
+		if (typeof h.username === "string" && h.username.trim() && h.username.length <= 100) parsed.username = h.username.trim();
+		if (typeof h.locationDirectory === "string" && h.locationDirectory.trim() && h.locationDirectory.length <= 1000) parsed.locationDirectory = h.locationDirectory.trim();
+		if (typeof h.timeoutMs === "number" && Number.isInteger(h.timeoutMs) && h.timeoutMs >= 100 && h.timeoutMs <= 120000) parsed.timeoutMs = h.timeoutMs;
+		if (Object.keys(parsed).length) http = parsed;
+	}
+	let services: OpenCodeAcpServiceStored[] | undefined;
+	if (Array.isArray(raw.services)) {
+		const seen = new Set<string>();
+		services = [];
+		for (const item of raw.services) {
+			const svc = sanitizeAcpService(item);
+			if (!svc || seen.has(svc.id)) continue;
+			seen.add(svc.id);
+			services.push(svc);
+			if (services.length >= 20) break;
+		}
+		if (!services.length) services = undefined;
+	}
+	// Legacy migration (attempt 15): a pre-services http override becomes
+	// one synthesized entry and the active service; services win when both
+	// are present (http then drops after any cred migration in the store).
+	if (!services && http?.baseUrl) {
+		services = [{ id: OPENCODE_ACP_LEGACY_SERVICE_ID, name: "Override", ...http, baseUrl: http.baseUrl }];
+		out.activeServiceId = OPENCODE_ACP_LEGACY_SERVICE_ID;
+		if (services) out.services = services;
+		return out;
+	}
+	if (services) out.services = services;
+	else if (http) out.http = http;
+	if (raw.activeServiceId !== undefined) {
+		if (raw.activeServiceId === null) out.activeServiceId = null;
+		else if (isOpenCodeAcpServiceId(raw.activeServiceId) && services?.some((svc) => svc.id === raw.activeServiceId)) out.activeServiceId = raw.activeServiceId;
 	}
 	return out;
-}export function sanitizeUserSettings(raw: unknown): UserSettings | null {
+}
+export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const r = raw as Record<string, unknown>;
 	const out: UserSettings = {

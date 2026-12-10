@@ -120,7 +120,7 @@ describe("picker source = GET /api/model", () => {
 			row("text-only", "openai", { capabilities: { input: ["text"] }, limit: { context: 200000, output: 8192 } }),
 		]);
 		resetOpenCodeAcpModelsCache();
-		const surface = await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		const surface = await refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		assert.equal(surface.available, true);
 		assert.deepEqual(surface.models.map((m) => m.id), [MUSE, "opencode-go/muse-ember-1.1-free", "openai/text-only"]);
 		const muse = surface.models[0];
@@ -142,9 +142,9 @@ describe("picker source = GET /api/model", () => {
 		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl } } });
 		api.setRows([row("muse-ember-1.1-free", "opencode")]);
 		resetOpenCodeAcpModelsCache();
-		await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		await refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		const after = api.modelRequests;
-		const peeked = peekOpenCodeAcpModels(true, { baseUrl: api.baseUrl, password: PW });
+		const peeked = peekOpenCodeAcpModels(true, { http: { baseUrl: api.baseUrl, password: PW } });
 		assert.equal(peeked.available, true);
 		const catalog = modelCatalog();
 		assert.equal(api.modelRequests, after, "no re-request within TTL");
@@ -163,11 +163,11 @@ describe("picker source = GET /api/model", () => {
 		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl } } });
 		api.setRows([]);
 		resetOpenCodeAcpModelsCache();
-		const first = await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		const first = await refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		assert.equal(first.available, false);
 		api.setRows([row("muse-ember-1.1-free", "opencode")]);
 		resetOpenCodeAcpModelsCache();
-		const second = await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		const second = await refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		assert.equal(second.available, true);
 	});
 
@@ -179,14 +179,14 @@ describe("picker source = GET /api/model", () => {
 		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl } } });
 		api.setRows([row("muse-ember-1.1-free", "opencode")]);
 		resetOpenCodeAcpModelsCache();
-		const ok = await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		const ok = await refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		assert.equal(ok.available, true);
 		api.setStatus(503);
-		const after = await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		const after = await refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		assert.equal(after.available, true, "last-good retained");
 		assert.equal(after.stale, true);
 		assert.deepEqual(after.models.map((m) => m.id), [MUSE]);
-		const peeked = peekOpenCodeAcpModels(true, { baseUrl: api.baseUrl, password: PW });
+		const peeked = peekOpenCodeAcpModels(true, { http: { baseUrl: api.baseUrl, password: PW } });
 		assert.equal(peeked.stale, true);
 	});
 
@@ -199,13 +199,13 @@ describe("picker source = GET /api/model", () => {
 		api.setRows([row("muse-ember-1.1-free", "opencode")]);
 		api.setDelayMs(600);
 		resetOpenCodeAcpModelsCache();
-		const a = refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		const a = refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		for (let i = 0; i < 40 && api.modelRequests < 1; i++) await new Promise((r) => setTimeout(r, 25));
 		assert.equal(api.modelRequests, 1);
 		resetOpenCodeAcpModelsCache();
-		const b = refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		const b = refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		await a;
-		const c = refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
+		const c = refreshOpenCodeAcpModels({ http: { baseUrl: api.baseUrl, password: PW } });
 		assert.equal(c, b, "third kick joins the in-flight newer fetch");
 		const surface = await b;
 		assert.equal(surface.available, true);
@@ -277,7 +277,7 @@ describe("opencodeAcp settings body + round-trip (incl http override)", () => {
 			settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, model: MUSE, http: { baseUrl: "http://127.0.0.1:4096", password: PW } as never } });
 			const read = settingsStore.readSettings();
 			assert.equal(read?.opencodeAcp?.model, MUSE);
-			assert.equal(read?.opencodeAcp?.http?.baseUrl, "http://127.0.0.1:4096");
+			assert.equal(read?.opencodeAcp?.services?.[0]?.baseUrl, "http://127.0.0.1:4096");
 			const { authStore } = await import("../src/store/auth.ts");
 			assert.equal(authStore.authVars()["OPENCODE_ACP_SERVICE_PASSWORD"], PW, "direct-store password migrated to auth store");
 			assert.equal((read?.opencodeAcp?.http as { password?: string } | undefined)?.password, undefined);
