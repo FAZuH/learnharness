@@ -67,9 +67,11 @@ test("off by default; enabling persists before probing and reveals the version/a
 	assert.equal(toggle().getAttribute("aria-checked"), "true"); assert.equal(label(), "Not found");
 	const putAt = calls.indexOf("PUT /api/settings/opencodeAcp");
 	assert.ok(putAt >= 0 && calls.indexOf("GET /api/opencode-acp", putAt) > putAt);
-	assert.match(document.body.textContent ?? "", /no background process required/);
-	assert.match(document.body.textContent ?? "", /not authentication, model access, or quota/);
-	assert.match(document.body.textContent ?? "", /OpenCode controls billing/);
+	assert.match(document.body.textContent ?? "", /Sign in once: opencode auth login\. LearnHarness runs opencode acp per teaching turn\./);
+	assert.match(document.body.textContent ?? "", /Teaching model: composer chip, or LH_ACP_MODEL to pin\./);
+	assert.match(document.body.textContent ?? "", /v2\.4\.6\+ · LH_TEACH_DRIVER=pi overrides/);
+	assert.ok(!/not authentication, model access, or quota/.test(document.body.textContent ?? ""), "standing caveat paragraph deleted (attempt 19)");
+	assert.ok(!/OpenCode controls billing/.test(document.body.textContent ?? ""), "billing caveat deleted (attempt 19)");
 	assert.match(document.body.textContent ?? "", /Verify AI claims independently—they may be inaccurate, incomplete, misleading, or outdated\./);
 	await act(async () => toggle().click());
 	assert.equal(toggle().getAttribute("aria-checked"), "false"); assert(!button()); assert.equal(label(), undefined);
@@ -244,4 +246,51 @@ test("a16: test connection aborts on save failure — no probe, error surfaced (
 	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Could not save/, "save failure surfaced as error");
 	assert.ok(!document.querySelector('[data-testid="opencode-service-test-result"]'), "no Connected result on failed save");
 	assert.equal(fx.calls.filter((c) => c === "GET /api/opencode-acp").length, probesBefore, "no status probe after the failed save");
+});
+
+test("a19: below-floor version renders the inline unsupported-version error", async () => {
+	fixture(async () => Response.json({ ...status("update-required", "2.0.0"), capability: "acp" }), true);
+	await mount();
+	assert.equal(document.querySelector('[data-testid="opencode-acp-inline-error"]')?.textContent, "Unsupported OpenCode version 2.0.0 — v2.4.6+ required.");
+});
+
+test("a19: unreachable active service renders the inline host error", async () => {
+	fixture(async () => Response.json({
+		...status("meets-minimum", "2.4.6"), capability: "acp",
+		services: [{ id: "svc-x", name: "X", host: "127.0.0.1:4999", modelsAvailable: false, error: "unreachable" }],
+	}), true, false, { version: 1, opencodeAcp: { enabled: true, services: [{ id: "svc-x", name: "X", baseUrl: "http://127.0.0.1:4999" }], activeServiceId: "svc-x" } });
+	await mount();
+	assert.equal(document.querySelector('[data-testid="opencode-acp-inline-error"]')?.textContent, "Cannot reach OpenCode service at 127.0.0.1:4999.");
+});
+
+test("a19: auth/empty failure renders the sign-in hint, not a generic error", async () => {
+	fixture(async () => Response.json({
+		...status("meets-minimum", "2.4.6"), capability: "acp",
+		services: [{ id: "svc-x", name: "X", host: "127.0.0.1:4999", modelsAvailable: false, error: "auth" }],
+	}), true, false, { version: 1, opencodeAcp: { enabled: true, services: [{ id: "svc-x", name: "X", baseUrl: "http://127.0.0.1:4999" }], activeServiceId: "svc-x" } });
+	await mount();
+	assert.equal(document.querySelector('[data-testid="opencode-acp-inline-error"]')?.textContent, "Not signed in to OpenCode? Run `opencode auth login`.");
+});
+
+test("a19: healthy service renders no inline error", async () => {
+	fixture(async () => Response.json({
+		...status("meets-minimum", "2.4.6"), capability: "acp",
+		services: [{ id: "svc-x", name: "X", host: "127.0.0.1:4999", modelsAvailable: true, modelsCount: 34 }],
+	}), true, false, { version: 1, opencodeAcp: { enabled: true, services: [{ id: "svc-x", name: "X", baseUrl: "http://127.0.0.1:4999" }], activeServiceId: "svc-x" } });
+	await mount();
+	assert.equal(document.querySelector('[data-testid="opencode-acp-inline-error"]'), null);
+});
+
+test("a19: test connection maps an unreachable probe into the modal error banner", async () => {
+	const svc = { id: "svc-probe", name: "Probe", baseUrl: "http://127.0.0.1:4999" };
+	fixture(async () => Response.json({
+		...status("meets-minimum", "2.4.6"), capability: "acp",
+		services: [{ id: "svc-probe", name: "Probe", host: "127.0.0.1:4999", modelsAvailable: false, error: "unreachable" }],
+	}), true, false, { version: 1, opencodeAcp: { enabled: true, services: [svc], activeServiceId: null } });
+	await mount();
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-manage"]')!.click());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-edit-svc-probe"]')!.click());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-test"]')!.click());
+	assert.match(document.querySelector('[role="alert"]')?.textContent ?? "", /Cannot reach OpenCode service at 127\.0\.0\.1:4999\./);
+	assert.ok(!document.querySelector('[data-testid="opencode-service-test-result"]'), "no Connected result on a failed probe");
 });

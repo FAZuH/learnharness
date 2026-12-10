@@ -23,6 +23,36 @@ export function openCodeAcpServiceLabel(status: OpenCodeAcpStatus | null): strin
 	return status.source === "override" ? `Service: your override${host}${models}` : status.source === "discovered" ? `Service: discovered desktop${host}${models}` : `Service: none found — teaching uses the local binary${models}`;
 }
 
+const AUTH_HINT = "Not signed in to OpenCode? Run `opencode auth login`.";
+
+/** Test-connection failure copy: mapped from the status probe's reason. */
+function connectErrorText(hit?: { host?: string; error?: "auth" | "unreachable" | "http" | "empty" | "timeout" }): string {
+	const host = hit?.host ?? "the configured address";
+	switch (hit?.error) {
+		case "unreachable": return `Cannot reach OpenCode service at ${host}.`;
+		case "auth":
+		case "empty": return AUTH_HINT;
+		case "timeout": return `OpenCode service timed out at ${host}.`;
+		default: return `OpenCode service error: ${hit?.error ?? "unavailable"}.`;
+	}
+}
+
+/** Inline error copy (attempt 19): problems surface only when a service is
+ *  actually used/tested, replacing the old standing caveat paragraph. */
+export function openCodeAcpInlineError(status: OpenCodeAcpStatus | null, activeServiceId: string | null): string | undefined {
+	if (!status) return undefined;
+	if (status.state === "update-required") return `Unsupported OpenCode version ${status.version ?? "unknown"} \u2014 v${OPENCODE_ACP_MINIMUM_VERSION}+ required.`;
+	const entry = activeServiceId ? status.services?.find((svc) => svc.id === activeServiceId) : status.discovered;
+	if (!entry || entry.modelsAvailable !== false) return undefined;
+	switch (entry.error) {
+		case "unreachable": return `Cannot reach OpenCode service at ${entry.host}.`;
+		case "auth":
+		case "empty": return AUTH_HINT;
+		case "timeout": return `OpenCode service timed out at ${entry.host}.`;
+		default: return `OpenCode service error: ${entry.error ?? "unavailable"}.`;
+	}
+}
+
 export function OpenCodeAcpInstallationStatus() {
 	const [enabled, setEnabled] = useState(false);
 	const [model, setModel] = useState<string | undefined>(undefined);
@@ -154,7 +184,8 @@ export function OpenCodeAcpInstallationStatus() {
 		const fresh = await fetch("/api/opencode-acp", { cache: "no-store", headers: { "x-learnharness-opencode-acp": "1" } }).then((r) => r.json().catch(() => null)) as OpenCodeAcpStatus | null;
 		if (fresh) setStatus(fresh);
 		const hit = fresh?.services?.find((s) => s.id === draft.id);
-		return hit?.modelsAvailable ? "Connected \u00b7 " + (hit.modelsCount ?? 0) + " models" : "Unreachable \u2014 check the base URL and password.";
+		if (!hit?.modelsAvailable) throw new Error(connectErrorText(hit));
+		return "Connected \u00b7 " + (hit.modelsCount ?? 0) + " models";
 	}, [saveService]);
 
 	// Capability is fetched in every toggle state (env-forced labels need it
@@ -192,6 +223,7 @@ export function OpenCodeAcpInstallationStatus() {
 		else { setStatus(null); setBusy(false); }
 	}, [enabled, refresh]);
 
+	const inlineError = openCodeAcpInlineError(status, activeServiceId);
 	const activeEntry = activeServiceId ? services.find((s) => s.id === activeServiceId) : undefined;
 	const discoveredLabel = status?.discovered ? "Desktop \u2014 " + status.discovered.host : "Desktop \u2014 this machine (auto-discovered)";
 	const selectedLabel = activeEntry ? activeEntry.name + " \u2014 " + hostOf(activeEntry.baseUrl) : discoveredLabel;
@@ -210,8 +242,10 @@ export function OpenCodeAcpInstallationStatus() {
 				<Button type="button" size="xs" variant="outline" className="cursor-pointer disabled:cursor-not-allowed" disabled={busy} onClick={() => void refresh(true)} data-testid="opencode-acp-check-again">Check again</Button>
 			</div>
 			<p className="text-xs text-muted-foreground" data-testid="opencode-acp-service-status">{openCodeAcpServiceLabel(status)}</p>
-			<p className="text-xs leading-relaxed text-muted-foreground"><strong className="font-medium">Install OpenCode and sign in in your terminal (<code>opencode auth login</code> or <code>opencode acp --login</code>).</strong> LearnHarness starts it per teaching turn—no background process required. The model list above comes from the resolved OpenCode service below; teaching turns themselves run through the local `opencode acp` binary. (When a WS-capable OpenCode build ships, turns will use that same service.) Pick the teaching model from the composer model chip, or leave it OpenCode-managed; LH_ACP_MODEL pins it for every session.</p>
-			<p className="text-xs leading-relaxed text-muted-foreground">Checks installation/version only—not authentication, model access, or quota. OpenCode controls billing. Requires v{OPENCODE_ACP_MINIMUM_VERSION}+. The LH_TEACH_DRIVER=pi environment variable, when set, overrides this toggle.</p>
+			{inlineError && <p role="alert" className="text-xs text-error" data-testid="opencode-acp-inline-error">{inlineError}</p>}
+			<p className="text-xs leading-relaxed text-muted-foreground">Sign in once: <code>opencode auth login</code>. LearnHarness runs <code>opencode acp</code> per teaching turn.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">Teaching model: composer chip, or <code>LH_ACP_MODEL</code> to pin.</p>
+			<p className="text-xs leading-relaxed text-muted-foreground">v{OPENCODE_ACP_MINIMUM_VERSION}+ · <code>LH_TEACH_DRIVER=pi</code> overrides</p>
 			<div className="flex flex-wrap items-center gap-3">
 				<div ref={dropdownRef} className="relative">
 					<Button type="button" size="sm" variant="outline" className="cursor-pointer" disabled={!loaded || saving} aria-expanded={dropdownOpen} onClick={() => setDropdownOpen((o) => !o)} data-testid="opencode-acp-service-dropdown">{selectedLabel} ▾</Button>

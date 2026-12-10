@@ -39,6 +39,8 @@ export interface OpenCodeAcpModelSurface {
 	models: AdvertisedOpenCodeModel[];
 	available: boolean;
 	defaultModel?: string;
+	/** Why the surface is unavailable (attempt 19: inline error copy). */
+	reason?: "auth" | "unreachable" | "http" | "empty" | "timeout";
 	/** True when serving last-good past its TTL or after a failed re-fetch. */
 	stale?: boolean;
 	/** True while the first fetch is in flight and nothing is cached yet. */
@@ -163,15 +165,15 @@ function parseDefaultModel(body: unknown): string | undefined {
 /** One-shot per-service health probe for the status summary (no cache):
  *  resolves the given entry as active and fetches its model list with a
  *  short cap. Fail-soft {available:false,count:0} on any error/timeout. */
-export async function probeOpenCodeServiceModels(input: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords, timeoutMs = 2500): Promise<{ available: boolean; count: number }> {
+export async function probeOpenCodeServiceModels(input: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords, timeoutMs = 2500): Promise<{ available: boolean; count: number; reason?: OpenCodeAcpModelSurface["reason"] }> {
 	try {
 		const surface = await Promise.race([
 			fetchSurface(input, passwords),
-			new Promise<OpenCodeAcpModelSurface>((resolve) => setTimeout(() => resolve(EMPTY), timeoutMs)),
+			new Promise<OpenCodeAcpModelSurface>((resolve) => setTimeout(() => resolve({ ...EMPTY, reason: "timeout" }), timeoutMs)),
 		]);
-		return { available: surface.available, count: surface.available ? surface.models.length : 0 };
+		return { available: surface.available, count: surface.available ? surface.models.length : 0, ...(surface.reason ? { reason: surface.reason } : {}) };
 	} catch {
-		return { available: false, count: 0 };
+		return { available: false, count: 0, reason: "unreachable" };
 	}
 }
 async function fetchSurface(input?: ResolveOpenCodeServiceInput, passwords?: OpenCodeServicePasswords): Promise<OpenCodeAcpModelSurface> {
@@ -194,19 +196,20 @@ async function fetchSurface(input?: ResolveOpenCodeServiceInput, passwords?: Ope
 	};
 	try {
 		const res = await fetch(withLocation("/api/model"), { headers, signal: AbortSignal.timeout(timeoutMs) });
-		if (!res.ok) return EMPTY;
+		if (!res.ok) return { ...EMPTY, reason: res.status === 401 || res.status === 403 ? "auth" : "http" };
 		const body = await res.json().catch(() => null) as { data?: ApiModelRow[] } | null;
 		const rows = Array.isArray(body?.data) ? body.data : [];
 		const models = rows.map(toAdvertised).filter((m): m is AdvertisedOpenCodeModel => m !== undefined);
-		if (!models.length) return EMPTY;
+		if (!models.length) return { ...EMPTY, reason: "empty" };
 		let defaultModel: string | undefined;
 		try {
 			const dres = await fetch(withLocation("/api/model/default"), { headers, signal: AbortSignal.timeout(timeoutMs) });
 			if (dres.ok) defaultModel = parseDefaultModel(await dres.json().catch(() => null));
 		} catch { /* default is enrichment only */ }
 		return { models, available: true, ...(defaultModel ? { defaultModel } : {}) };
-	} catch {
-		return EMPTY;
+	} catch (e) {
+		const name = (e as { name?: string })?.name;
+		return { ...EMPTY, reason: name === "TimeoutError" || name === "AbortError" ? "timeout" : "unreachable" };
 	}
 }
 

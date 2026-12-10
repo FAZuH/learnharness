@@ -75,12 +75,12 @@ export async function openCodeAcpInstallationResponse(
 		const entry = svcSection?.services?.find((candidate) => candidate.id === svc.id);
 		if (!entry) return svc;
 		const health = await probeOpenCodeServiceModels({ services: [entry], activeServiceId: entry.id }, svcPasswords);
-		return { ...svc, modelsAvailable: health.available, modelsCount: health.count };
+		return { ...svc, modelsAvailable: health.available, modelsCount: health.count, ...(health.reason ? { error: health.reason } : {}) };
 	}));
-	let probedDiscovered: { host: string; modelsAvailable: boolean; modelsCount: number } | undefined;
+	let probedDiscovered: { host: string; modelsAvailable: boolean; modelsCount: number; error?: "auth" | "unreachable" | "http" | "empty" | "timeout" } | undefined;
 	if (discoveredReg) {
 		const dh = await probeOpenCodeServiceModels({}, undefined);
-		probedDiscovered = { host: "127.0.0.1:" + discoveredReg.port, modelsAvailable: dh.available, modelsCount: dh.count };
+		probedDiscovered = { host: "127.0.0.1:" + discoveredReg.port, modelsAvailable: dh.available, modelsCount: dh.count, ...(dh.reason ? { error: dh.reason } : {}) };
 	}
 	return Response.json({ ...status, capability: effective, ...serviceFields, services: probedServices, ...(probedDiscovered ? { discovered: probedDiscovered } : {}) }, { headers });
 }

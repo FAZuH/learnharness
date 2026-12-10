@@ -15,9 +15,9 @@ export interface OpenCodeAcpStatus {
 	activeServiceId?: string | null;
 	serviceCount?: number;
 	/** Per-service summary (no credentials). modelsAvailable present only when probed (enabled path). */
-	services?: Array<{ id: string; name: string; host: string; passwordSet?: boolean; modelsAvailable?: boolean; modelsCount?: number }>;
+	services?: Array<{ id: string; name: string; host: string; passwordSet?: boolean; modelsAvailable?: boolean; modelsCount?: number; error?: "auth" | "unreachable" | "http" | "empty" | "timeout" }>;
 	/** Discovered desktop service summary when a registry entry resolves. */
-	discovered?: { host: string; modelsAvailable?: boolean; modelsCount?: number };
+	discovered?: { host: string; modelsAvailable?: boolean; modelsCount?: number; error?: "auth" | "unreachable" | "http" | "empty" | "timeout" };
 }
 
 /** Minimum verified OpenCode version for the ACP teaching driver (session

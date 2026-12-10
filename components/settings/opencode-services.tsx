@@ -77,7 +77,7 @@ export function OpenCodeServicesModal({
 
 	const run = async (fn: () => Promise<void>) => {
 		setBusy(true); setError(null);
-		try { await fn(); } catch { setError("Could not save OpenCode services."); } finally { setBusy(false); }
+		try { await fn(); } catch (e) { setError(e instanceof Error && e.message ? e.message : "Could not save OpenCode services."); } finally { setBusy(false); }
 	};
 
 	const statusOf = (id: string) => status?.services?.find((s) => s.id === id);
@@ -88,7 +88,7 @@ export function OpenCodeServicesModal({
 			<div className="flex items-start justify-between gap-4">
 				<div>
 					<h3 className="text-base font-semibold text-foreground">OpenCode services</h3>
-					<p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">Choose which OpenCode instance supplies the model list. One service is active at a time; switching takes effect on the next request. Teaching turns run through the local <code>opencode acp</code> binary today.</p>
+					<p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">One service is active at a time; it supplies the model list.</p>
 				</div>
 				<Button type="button" size="xs" variant="outline" disabled={disabled || busy} onClick={() => openEditor(null, true)} data-testid="opencode-services-add">Add service</Button>
 			</div>
@@ -161,4 +161,5 @@ export function OpenCodeServicesModal({
 function draftIsDiscovered(draft: OpenCodeServiceDraft): boolean {
 	return draft.id === OPENCODE_DISCOVERED_ID;
 }
+
 
