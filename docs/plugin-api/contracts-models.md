@@ -378,8 +378,9 @@ pi surfaces untouched. Entries reuse ModelCatalogEntry (provider
 "opencode", cost null — OpenCode owns billing; the picker reads
 "Unpriced", never a fake $0). available=false means the probe could
 not obtain an advertised set (no binary, spawn failure, or no model
-option) — the pi catalog is unaffected and turns fail soft to
-OpenCode's own default selection.
+option) — the pi catalog is unaffected. Unpinned turns then run on
+OpenCode's default; a PINNED turn fails closed at session start
+(the pin is validated against the session's own advertisement).
 
 ```ts
 export interface TeachingDriverModels {
@@ -388,6 +389,8 @@ export interface TeachingDriverModels {
     defaultModel?: string;
     pinSource: "env" | "settings" | "default";
     pin?: string;
+    stale?: boolean;
+    pending?: boolean;
 }
 ```
 
@@ -400,6 +403,8 @@ export interface TeachingDriverModels {
 - [defaultModel](#teachingdrivermodels-defaultmodel)
 - [pinSource](#teachingdrivermodels-pinsource)
 - [pin](#teachingdrivermodels-pin)
+- [stale](#teachingdrivermodels-stale)
+- [pending](#teachingdrivermodels-pending)
 
 ### TeachingDriverModels models
 
@@ -435,4 +440,20 @@ The effective pin (advertised provider/model id), when pinSource is not "default
 
 ```ts
 pin?: string;
+```
+
+### TeachingDriverModels stale
+
+True when serving a last-good set past its TTL or after a failed re-probe.
+
+```ts
+stale?: boolean;
+```
+
+### TeachingDriverModels pending
+
+True while the first probe is in flight and nothing is cached yet (distinct from settled-unavailable).
+
+```ts
+pending?: boolean;
 ```

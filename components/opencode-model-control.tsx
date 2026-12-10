@@ -30,6 +30,7 @@ export function OpenCodeModelControl({ onModelChange }: { onModelChange?: (model
 	const [open, setOpen] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [section, setSection] = useState<{ enabled: boolean; model?: string } | undefined>(undefined);
+	const sectionReadSeq = useRef(0);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const interactions = useInteractionLayers();
 
@@ -39,9 +40,10 @@ export function OpenCodeModelControl({ onModelChange }: { onModelChange?: (model
 	const shown = pin ?? surface?.defaultModel;
 
 	const readSection = useCallback(() => {
+		const seq = ++sectionReadSeq.current;
 		fetch("/api/settings", { cache: "no-store" })
 			.then((r) => r.json() as Promise<{ settings: UserSettings | null }>)
-			.then((body) => setSection({ enabled: body.settings?.opencodeAcp?.enabled === true, model: body.settings?.opencodeAcp?.model }))
+			.then((body) => { if (sectionReadSeq.current === seq) setSection({ enabled: body.settings?.opencodeAcp?.enabled === true, model: body.settings?.opencodeAcp?.model }); })
 			.catch(() => { /* chip stays display-only until a read lands */ });
 	}, []);
 
@@ -125,9 +127,13 @@ export function OpenCodeModelControl({ onModelChange }: { onModelChange?: (model
 						effectiveId={pin}
 						effectiveProvider="opencode"
 						onPick={pick}
-						footer={surface?.available
-							? "Pin applies to ACP teaching turns"
-							: "OpenCode models unavailable — teaching runs on OpenCode's default selection"}
+						footer={surface?.pending
+							? "Loading OpenCode models…"
+							: surface?.available
+								? "Pin applies to ACP teaching turns"
+								: pin
+									? "OpenCode models unavailable — pinned turns fail closed if the pin is not advertised"
+									: "OpenCode models unavailable — teaching runs on OpenCode's default selection"}
 					/>
 					{surface?.pinSource === "settings" && (
 						<button

@@ -43,10 +43,16 @@ but no qualifying opencode binary (>= 2.4.6) exists, turns fail closed with
 an actionable error. Model ownership: OpenCode owns the teaching model, its auth, and its
 billing. LH learns the advertised model set from a cached throwaway ACP
 probe session (`src/agent/acp/models.ts`: initialize -> session/new ->
-model configOption, async advertisement waited on) and surfaces it on
+model configOption, async advertisement waited on; the mode set to
+`lh-teacher` is fatal to the probe if it fails) and surfaces it on
 GET /api/models as `teachingDriverModels` when the configured driver is
 ACP; the catalog serves last-good and re-probes in the background, never
-spawning per request. The composer stats-bar chip binds that surface:
+spawning per request (5m success TTL, 30s failure TTL; a failed re-probe
+retains last-good marked stale). The probe is fully DB-isolated: it
+spawns with XDG_DATA/CONFIG/STATE/CACHE + OPENCODE_CONFIG_DIR pointed at
+a throwaway root under the ACP session root (removed after each probe),
+so probe session rows never land in the user's live OpenCode DB; no auth
+is copied (advertisement needs no model call). The composer stats-bar chip binds that surface:
 picking a model persists `opencodeAcp.model` in settings and the next
 turn pins the ACP session to it (fingerprint restart; a stale pin fails
 closed loudly, naming the pin). Pin precedence: `LH_ACP_MODEL` env >

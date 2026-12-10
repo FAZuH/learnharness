@@ -239,6 +239,8 @@ function teachingDriverModelsSurface(): TeachingDriverModels {
 		})),
 		available: surface.available,
 		...(surface.defaultModel ? { defaultModel: surface.defaultModel } : {}),
+		...(surface.stale ? { stale: true } : {}),
+		...(surface.pending ? { pending: true } : {}),
 		pinSource: pin.source,
 		...(pin.pin ? { pin: pin.pin } : {}),
 	};
@@ -257,14 +259,15 @@ export function modelCatalog(): ModelCatalogResponse {
 		.map(toModelDto)
 		.sort((a, b) => (a.provider === b.provider ? a.id.localeCompare(b.id) : a.provider.localeCompare(b.provider)))
 		.concat([...chatGPTModels(), ...nativeSubscriptionModels()].map(toModelDto));
+	const driver = teachingDriverCapability();
 	return {
 		models,
 		defaults: catalogDefaults(),
 		rolePins: catalogRolePins(),
 		slots: catalogSlots(),
 		providers: catalogProviders(),
-		teachingDriver: teachingDriverCapability(),
-		...(teachingDriverCapability() === "acp" ? { teachingDriverModels: teachingDriverModelsSurface() } : {}),
+		teachingDriver: driver,
+		...(driver === "acp" ? { teachingDriverModels: teachingDriverModelsSurface() } : {}),
 	};
 }
 
