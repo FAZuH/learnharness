@@ -99,13 +99,20 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 	return { ok: true, settings };
 }
 
-/** opencodeAcp: explicit app-wide opt-in for the OpenCode ACP teaching driver. Empty section resets to off. */
-export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean }> {
+/** opencodeAcp: explicit app-wide opt-in for the OpenCode ACP teaching driver, plus the optional UI model pin (advertised provider/model id; validated fail-closed at session start). Replace-whole section: send enabled+model together; omitting model clears the pin. Empty section resets to off. */
+export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean; model?: string }> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	if (raw.enabled === undefined) return { ok: true, settings: {} };
-	if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
-	return { ok: true, settings: { enabled: raw.enabled } };
+	const settings: { enabled?: boolean; model?: string } = {};
+	if (raw.enabled !== undefined) {
+		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
+		settings.enabled = raw.enabled;
+	}
+	if (raw.model !== undefined && raw.model !== null) {
+		if (typeof raw.model !== "string" || !raw.model.trim() || raw.model.length > 200) return { ok: false, error: "model must be a non-empty string" };
+		settings.model = raw.model.trim();
+	}
+	return { ok: true, settings };
 }
 
 /** claudeCode: explicit app-wide opt-in. Empty section resets to off. */

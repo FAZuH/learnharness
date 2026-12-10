@@ -40,9 +40,20 @@ The ACP driver is opt-in: the `opencodeAcp.enabled` setting (Providers →
 External CLI panel, `OpenCode (ACP)`) or `LH_TEACH_DRIVER=acp` enables it;
 `LH_TEACH_DRIVER=pi` always wins. Unset everywhere means pi. When enabled
 but no qualifying opencode binary (>= 2.4.6) exists, turns fail closed with
-an actionable error. Mapping OpenCode `configOptions` to LH teaching
-settings is a later increment; the composer's OpenCode model label plus
-the settings panel are the agreed minimum.
+an actionable error. Model ownership: OpenCode owns the teaching model, its auth, and its
+billing. LH learns the advertised model set from a cached throwaway ACP
+probe session (`src/agent/acp/models.ts`: initialize -> session/new ->
+model configOption, async advertisement waited on) and surfaces it on
+GET /api/models as `teachingDriverModels` when the configured driver is
+ACP; the catalog serves last-good and re-probes in the background, never
+spawning per request. The composer stats-bar chip binds that surface:
+picking a model persists `opencodeAcp.model` in settings and the next
+turn pins the ACP session to it (fingerprint restart; a stale pin fails
+closed loudly, naming the pin). Pin precedence: `LH_ACP_MODEL` env >
+persisted UI pin > OpenCode default — the env pin always wins and the
+chip renders disabled in that state. Probe failure is fail-soft:
+unavailable surface, pi catalog untouched, turns run on OpenCode's
+default selection.
 Plugin agent contributions thread instruction text into AGENTS.md; plugin
 tools are not bridged under ACP. `pose_question` is always-on (quiz
 adjudication), so tool toggles do not filter the bridge. Side-question

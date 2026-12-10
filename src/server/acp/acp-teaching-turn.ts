@@ -7,7 +7,7 @@ import { sideConversationEntries } from "../../core/side-chat.ts";
 import type { CallUsage } from "../../core/contracts.ts";
 import { buildHistoryBlock } from "../../agent/acp/instructions.ts";
 import { AcpUnavailableError, closeAcpSession, getSession } from "../../agent/acp/teacher-session.ts";
-import { acpModelPin } from "../teaching-driver-capability.ts";
+import { acpEffectivePin } from "../teaching-driver-capability.ts";
 import { AcpRpcError } from "../../agent/acp/acp-client.ts";
 import { beginTurn, endTurn } from "../turn-liveness.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "../turn-runs.ts";
@@ -127,7 +127,7 @@ export async function runAcpTeachingTurn(
 			session,
 			baseMessages: asAgentMessages(merged),
 			history,
-			startOpts: { chatId, history, firstStep: step, modelId: acpModelPin(), enabledSegmentKeys, pluginInstructions },
+			startOpts: { chatId, history, firstStep: step, modelId: acpEffectivePin().pin, enabledSegmentKeys, pluginInstructions },
 			step,
 			enabledSegmentKeys,
 			pluginInstructions,
