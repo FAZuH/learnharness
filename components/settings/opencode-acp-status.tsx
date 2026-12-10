@@ -100,7 +100,7 @@ export function OpenCodeAcpInstallationStatus() {
 		setError(null);
 		try {
 			const http = clear
-				? { password: null }
+				? null
 				: {
 					...(httpBaseUrl.trim() ? { baseUrl: httpBaseUrl.trim() } : {}),
 					...(httpUsername.trim() ? { username: httpUsername.trim() } : {}),

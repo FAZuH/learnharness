@@ -4,7 +4,10 @@ import { initAuthEnv } from "./keys.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 import { teachingDriverCapability } from "./teaching-driver-capability.ts";
 import { peekOpenCodeAcpModels, refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } from "../agent/acp/models.ts";
-import { resolveOpenCodeService, serviceHostLabel } from "../agent/acp/service.ts";
+import { resolveOpenCodeService, serviceHostLabel, openCodeAcpLocationContained } from "../agent/acp/service.ts";
+export { openCodeAcpLocationContained };
+import { authStore } from "../store/auth.ts";
+import { OPENCODE_ACP_SERVICE_PASSWORD_KEY } from "../core/settings.ts";
 import { settingsStore } from "../store/settings.ts";
 
 /** The Settings status seam: initialize provenance before any child env is copied. */
@@ -28,7 +31,7 @@ export async function openCodeAcpInstallationResponse(
 	inspect = openCodeAcpInstallationStatus,
 	enabled = () => teachingDriverCapability() === "acp",
 	capability = openCodeAcpCapability,
-	afterRefresh: () => void = () => { resetOpenCodeAcpModelsCache(); void refreshOpenCodeAcpModels(settingsStore.readSettings()?.opencodeAcp?.http); },
+	afterRefresh: () => void = () => { resetOpenCodeAcpModelsCache(); void refreshOpenCodeAcpModels({ ...settingsStore.readSettings()?.opencodeAcp?.http, password: authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined }); },
 ): Promise<Response> {
 	const origin = subscriptionRequestOrigin(request);
 	const supplied = request.headers.get("origin");
@@ -41,11 +44,13 @@ export async function openCodeAcpInstallationResponse(
 	}
 	const refresh = request.headers.get("x-learnharness-opencode-acp-recheck") === "1";
 	const effective = capability();
-	const resolved = resolveOpenCodeService(settingsStore.readSettings()?.opencodeAcp?.http);
+	const svcHttp = settingsStore.readSettings()?.opencodeAcp?.http;
+	const svcPassword = authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined;
+	const resolved = resolveOpenCodeService(svcHttp, svcPassword);
 	const serviceFields = {
 		source: (resolved?.source ?? "none") as "override" | "discovered" | "none",
 		...(resolved ? { baseUrlHost: serviceHostLabel(resolved) } : {}),
-		modelsAvailable: effective === "acp" ? peekOpenCodeAcpModels(true, settingsStore.readSettings()?.opencodeAcp?.http).available : false,
+		modelsAvailable: effective === "acp" ? peekOpenCodeAcpModels(true, { ...svcHttp, password: svcPassword }).available : false,
 	};
 	if (!enabled()) return Response.json({ error: "OpenCode ACP is disabled.", capability: effective, ...serviceFields }, { status: 403, headers });
 	const status = await inspect(refresh);

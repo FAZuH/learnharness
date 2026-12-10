@@ -27,6 +27,8 @@ import {
 import type { SettingsStore } from "../core/ports.ts";
 import { isDictationEngineId } from "../core/dictation.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
+import { authStore } from "./auth.ts";
+import { OPENCODE_ACP_SERVICE_PASSWORD_KEY } from "../core/settings.ts";
 import { parseFileAccessSettings, type FileAccessSettingsResult } from "../core/file-access.ts";
 
 const FILE_ACCESS_ERROR = "File-access configuration cannot be read reliably. Learner-file access is blocked. Repair File access in Settings → Agent → Tools.";
@@ -96,6 +98,24 @@ function dictationRoutingValid(raw: unknown): boolean {
 
 /** One disk snapshot. Keep the ordinary settings API's sanitized defaults,
  * but report whether the raw engine choice can safely determine audio routing. */
+/** Legacy attempt-13 plaintext http.password extraction (attempt-14
+ *  migration): returns the secret if present and strips it from the raw
+ *  record in place so sanitized reads/writes never carry it again. */
+function extractLegacyAcpPassword(record: unknown): string | undefined {
+	if (record === null || typeof record !== "object") return undefined;
+	const http = (record as { opencodeAcp?: { http?: Record<string, unknown> } }).opencodeAcp?.http;
+	if (!http || typeof http.password !== "string" || !http.password) return undefined;
+	const pw = http.password;
+	delete http.password;
+	return pw;
+}
+
+function migrateLegacyAcpPassword(record: unknown): void {
+	try {
+		const legacy = extractLegacyAcpPassword(record);
+		if (legacy && !authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY]) authStore.setAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY, legacy);
+	} catch { /* fail-soft: sanitizer still strips the field from the record */ }
+}
 export function readSettingsSnapshot(): { settings: UserSettings | null; dictationRoutingValid: boolean } {
 	let raw: string;
 	try {
@@ -109,6 +129,7 @@ export function readSettingsSnapshot(): { settings: UserSettings | null; dictati
 	} catch {
 		return { settings: null, dictationRoutingValid: false };
 	}
+	migrateLegacyAcpPassword(parsed);
 	const record = sanitizeUserSettings(parsed);
 	if (!record) return { settings: null, dictationRoutingValid: false };
 	if (!fileAccessFromRecord(parsed).ok) {
@@ -129,6 +150,8 @@ export function readSettings(): UserSettings | null {
 
 /** Persist the record (sanitized). Returns what was written. */
 export function writeSettings(raw: unknown): UserSettings {
+	const legacy = extractLegacyAcpPassword(raw);
+	if (legacy) { try { authStore.setAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY, legacy); } catch { /* sanitizer still strips it */ } }
 	const settings = sanitizeUserSettings(raw);
 	if (!settings) throw new Error("settings record must be a JSON object");
 	if (!readFileAccessSettings().ok && settings.agent?.fileAccess === undefined) {
@@ -138,7 +161,7 @@ export function writeSettings(raw: unknown): UserSettings {
 		settings.agent = { ...settings.agent, fileAccess: { restricted: true, folders: [] } };
 	}
 	fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
-	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true });
+	writeFileAtomicSync(SETTINGS_FILE, JSON.stringify(settings, null, "\t"), { allowInPlaceFallback: true, mode: 0o600 });
 	return settings;
 }
 

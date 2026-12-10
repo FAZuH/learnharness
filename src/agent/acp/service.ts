@@ -16,6 +16,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { sessionRoot } from "./teacher-session.ts";
 
 export interface OpenCodeAcpHttpSettings {
 	baseUrl?: string;
@@ -66,15 +67,22 @@ function normalizeBaseUrl(raw: string): string | undefined {
 	}
 }
 
-export function resolveOpenCodeService(http: OpenCodeAcpHttpSettings | undefined): ResolvedOpenCodeService | undefined {
+/** True when loc is the session root or inside it (containment for the override location directory). */
+export function openCodeAcpLocationContained(loc: string): boolean {
+	const root = path.resolve(sessionRoot());
+	const resolved = path.resolve(loc);
+	return resolved === root || resolved.startsWith(root + path.sep);
+}
+
+export function resolveOpenCodeService(http: OpenCodeAcpHttpSettings | undefined, authPassword?: string): ResolvedOpenCodeService | undefined {
 	const baseUrl = http?.baseUrl ? normalizeBaseUrl(http.baseUrl) : undefined;
 	if (baseUrl) {
 		return {
 			baseUrl,
 			source: "override",
 			username: http?.username?.trim() || "opencode",
-			...(http?.password ? { password: http.password } : {}),
-			...(http?.locationDirectory?.trim() ? { locationDirectory: http.locationDirectory.trim() } : {}),
+			...((http?.password ?? authPassword) ? { password: (http?.password ?? authPassword) as string } : {}),
+			...(http?.locationDirectory?.trim() && openCodeAcpLocationContained(http.locationDirectory.trim()) ? { locationDirectory: http.locationDirectory.trim() } : {}),
 			...(typeof http?.timeoutMs === "number" ? { timeoutMs: http.timeoutMs } : {}),
 		};
 	}
@@ -85,7 +93,7 @@ export function resolveOpenCodeService(http: OpenCodeAcpHttpSettings | undefined
 		source: "discovered",
 		username: "opencode",
 		...(discovered.password ? { password: discovered.password } : {}),
-		...(http?.locationDirectory?.trim() ? { locationDirectory: http.locationDirectory.trim() } : {}),
+		...(http?.locationDirectory?.trim() && openCodeAcpLocationContained(http.locationDirectory.trim()) ? { locationDirectory: http.locationDirectory.trim() } : {}),
 		...(typeof http?.timeoutMs === "number" ? { timeoutMs: http.timeoutMs } : {}),
 	};
 }

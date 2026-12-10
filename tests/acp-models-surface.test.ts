@@ -110,7 +110,7 @@ describe("picker source = GET /api/model", () => {
 		setupEnv(t);
 		const { settingsStore } = await import("../src/store/settings.ts");
 		const { refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } = await import("../src/agent/acp/models.ts");
-		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl, password: PW } } });
+		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl } } });
 		api.setRows([
 			row("muse-ember-1.1-free", "opencode"),
 			row("muse-ember-1.1-free", "opencode-go"),
@@ -139,7 +139,7 @@ describe("picker source = GET /api/model", () => {
 		const { settingsStore } = await import("../src/store/settings.ts");
 		const { peekOpenCodeAcpModels, refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } = await import("../src/agent/acp/models.ts");
 		const { modelCatalog } = await import("../src/server/model-catalog.ts");
-		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl, password: PW } } });
+		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl } } });
 		api.setRows([row("muse-ember-1.1-free", "opencode")]);
 		resetOpenCodeAcpModelsCache();
 		await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
@@ -160,7 +160,7 @@ describe("picker source = GET /api/model", () => {
 		setupEnv(t);
 		const { settingsStore } = await import("../src/store/settings.ts");
 		const { refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } = await import("../src/agent/acp/models.ts");
-		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl, password: PW } } });
+		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl } } });
 		api.setRows([]);
 		resetOpenCodeAcpModelsCache();
 		const first = await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
@@ -176,7 +176,7 @@ describe("picker source = GET /api/model", () => {
 		setupEnv(t);
 		const { settingsStore } = await import("../src/store/settings.ts");
 		const { peekOpenCodeAcpModels, refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } = await import("../src/agent/acp/models.ts");
-		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl, password: PW } } });
+		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl } } });
 		api.setRows([row("muse-ember-1.1-free", "opencode")]);
 		resetOpenCodeAcpModelsCache();
 		const ok = await refreshOpenCodeAcpModels({ baseUrl: api.baseUrl, password: PW });
@@ -195,7 +195,7 @@ describe("picker source = GET /api/model", () => {
 		setupEnv(t);
 		const { settingsStore } = await import("../src/store/settings.ts");
 		const { refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } = await import("../src/agent/acp/models.ts");
-		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl, password: PW } } });
+		settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: api.baseUrl } } });
 		api.setRows([row("muse-ember-1.1-free", "opencode")]);
 		api.setDelayMs(600);
 		resetOpenCodeAcpModelsCache();
@@ -274,11 +274,13 @@ describe("opencodeAcp settings body + round-trip (incl http override)", () => {
 		const { settingsStore } = await import("../src/store/settings.ts");
 		const previous = settingsStore.readSettings();
 		try {
-			settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, model: MUSE, http: { baseUrl: "http://127.0.0.1:4096", password: PW } } });
+			settingsStore.writeSettings({ version: 1, opencodeAcp: { enabled: true, model: MUSE, http: { baseUrl: "http://127.0.0.1:4096", password: PW } as never } });
 			const read = settingsStore.readSettings();
 			assert.equal(read?.opencodeAcp?.model, MUSE);
 			assert.equal(read?.opencodeAcp?.http?.baseUrl, "http://127.0.0.1:4096");
-			assert.equal(read?.opencodeAcp?.http?.password, PW);
+			const { authStore } = await import("../src/store/auth.ts");
+			assert.equal(authStore.authVars()["OPENCODE_ACP_SERVICE_PASSWORD"], PW, "direct-store password migrated to auth store");
+			assert.equal((read?.opencodeAcp?.http as { password?: string } | undefined)?.password, undefined);
 		} finally {
 			if (previous) settingsStore.writeSettings(previous); else settingsStore.writeSettings({ version: 1 });
 		}

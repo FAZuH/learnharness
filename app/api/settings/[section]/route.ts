@@ -31,6 +31,7 @@
  */
 
 import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
+import { OPENCODE_ACP_SERVICE_PASSWORD_KEY } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -47,6 +48,8 @@ import {
 	validateModelsSettings,
 	writeSettingsRecord,
 	redactOpenCodeAcpPassword,
+	authStore,
+	openCodeAcpLocationContained,
 	type SettingsBodyResult,
 } from "@/src/server";
 
@@ -124,6 +127,36 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		}
 	}
 
+	// opencodeAcp credential/http merge (attempt 14): the section is
+	// replace-whole EXCEPT the credential, which innocent writers must
+	// not wipe. http absent -> stored http preserved wholesale (chip
+	// pick); http present -> fields replace, password string sets the
+	// auth store, null clears only the credential, absent preserves it;
+	// http null -> entire override + credential cleared deliberately.
+	if (section === "opencodeAcp") {
+		const parsedSection = parsed.settings as { enabled?: boolean; model?: string; http?: { baseUrl?: string; password?: string | null; username?: string; locationDirectory?: string; timeoutMs?: number } | null };
+		const storedHttp = record.opencodeAcp?.http;
+		let httpOut = storedHttp;
+		try {
+			if (parsedSection.http === null) {
+				authStore.deleteAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+				httpOut = undefined;
+			} else if (parsedSection.http !== undefined) {
+				const p = parsedSection.http;
+				if (p.locationDirectory && !openCodeAcpLocationContained(p.locationDirectory)) {
+					return Response.json({ error: "http.locationDirectory must be inside the LearnHarness ACP session root" }, { status: 400 });
+				}
+				if (typeof p.password === "string" && p.password) authStore.setAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY, p.password);
+				else if (p.password === null) authStore.deleteAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+				const { password: _pw, ...rest } = p;
+				httpOut = Object.keys(rest).length ? rest : undefined;
+			}
+		} catch {
+			return Response.json({ error: "Unable to store the OpenCode backend credential." }, { status: 500 });
+		}
+		parsed.settings = { ...parsedSection, http: httpOut };
+	}
+
 	// Clamp-on-write (owner ruling, interlude 2026-09-22): a model swap
 	// with a pinned thinking level NEVER errors — the pin clamps to the
 	// new model's nearest supported level (pi's nearest-clamp, the same
@@ -160,5 +193,5 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 	// limit immediately drains queued requests; decreasing never cancels active work.
 	refreshWorkerRequestAdmission();
 	const fileAccessError = fileAccessConfigurationError();
-	return Response.json({ settings: redactOpenCodeAcpPassword(stored), ...(fileAccessError ? { fileAccessError } : {}) });
+	return Response.json({ settings: redactOpenCodeAcpPassword(stored, authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] !== undefined), ...(fileAccessError ? { fileAccessError } : {}) });
 }

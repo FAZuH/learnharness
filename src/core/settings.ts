@@ -945,11 +945,13 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
  * app). Never throws. Non-objects → null.
  */
 /** Advanced OpenCode service override (attempt 13). Password is a
- *  credential: stored in the record but redacted from every API echo.
- *  `passwordSet` is a response-only flag computed at the route (never stored). */
+ *  credential: it lives ONLY in the auth store (attempt 14) — this
+ *  record never carries it; `passwordSet` is a response-only flag. */
+/** Auth-store key for the Advanced OpenCode service password (attempt 14: secrets live in auth.json, never in this record). */
+export const OPENCODE_ACP_SERVICE_PASSWORD_KEY = "OPENCODE_ACP_SERVICE_PASSWORD";
+
 export interface OpenCodeAcpHttpStored {
 	baseUrl?: string;
-	password?: string;
 	username?: string;
 	locationDirectory?: string;
 	timeoutMs?: number;
@@ -966,7 +968,6 @@ function opencodeAcpSection(raw: Record<string, unknown>): UserSettings["opencod
 		const h = httpRaw as Record<string, unknown>;
 		const http: OpenCodeAcpHttpStored = {};
 		if (typeof h.baseUrl === "string" && h.baseUrl.trim() && h.baseUrl.length <= 500) http.baseUrl = h.baseUrl.trim();
-		if (typeof h.password === "string" && h.password && h.password.length <= 500) http.password = h.password;
 		if (typeof h.username === "string" && h.username.trim() && h.username.length <= 100) http.username = h.username.trim();
 		if (typeof h.locationDirectory === "string" && h.locationDirectory.trim() && h.locationDirectory.length <= 1000) http.locationDirectory = h.locationDirectory.trim();
 		if (typeof h.timeoutMs === "number" && Number.isInteger(h.timeoutMs) && h.timeoutMs >= 100 && h.timeoutMs <= 120000) http.timeoutMs = h.timeoutMs;

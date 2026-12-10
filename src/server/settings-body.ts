@@ -102,10 +102,10 @@ export function parseGeneralSettingsBody(body: unknown): SettingsBodyResult<Gene
 
 /** opencodeAcp: explicit app-wide opt-in for the OpenCode ACP teaching driver, plus the optional UI model pin (advertised provider/model id; validated fail-closed at session start). Replace-whole section: send enabled+model together; omitting model clears the pin. Empty section resets to off. */
 /** opencodeAcp: explicit app-wide opt-in for the OpenCode ACP teaching driver, plus the optional UI model pin (advertised provider/model id; validated fail-closed at session start) and the Advanced service override (http). Replace-whole section: send enabled+model+http together. Password semantics: string sets it, null clears it, absent/blank preserves the stored one (route merge). Empty section resets to off. */
-export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean; model?: string; http?: { baseUrl?: string; password?: string | null; username?: string; locationDirectory?: string; timeoutMs?: number } }> {
+export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<{ enabled?: boolean; model?: string; http?: { baseUrl?: string; password?: string | null; username?: string; locationDirectory?: string; timeoutMs?: number } | null }> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
-	const settings: { enabled?: boolean; model?: string; http?: { baseUrl?: string; password?: string | null; username?: string; locationDirectory?: string; timeoutMs?: number } } = {};
+	const settings: { enabled?: boolean; model?: string; http?: { baseUrl?: string; password?: string | null; username?: string; locationDirectory?: string; timeoutMs?: number } | null } = {};
 	if (raw.enabled !== undefined) {
 		if (typeof raw.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean" };
 		settings.enabled = raw.enabled;
@@ -114,13 +114,18 @@ export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<
 		if (typeof raw.model !== "string" || !raw.model.trim() || raw.model.length > 200) return { ok: false, error: "model must be a non-empty string" };
 		settings.model = raw.model.trim();
 	}
-	if (raw.http !== undefined && raw.http !== null) {
+	if (raw.http === null) settings.http = null;
+	else if (raw.http !== undefined) {
 		const h = asRecord(raw.http);
 		if (!h) return { ok: false, error: "http must be an object" };
 		const http: NonNullable<typeof settings.http> = {};
 		if (h.baseUrl !== undefined && h.baseUrl !== null && h.baseUrl !== "") {
 			if (typeof h.baseUrl !== "string" || h.baseUrl.length > 500) return { ok: false, error: "http.baseUrl must be a string" };
-			http.baseUrl = h.baseUrl.trim();
+			const trimmed = h.baseUrl.trim();
+			let valid = false;
+			try { const u = new URL(trimmed); valid = u.protocol === "http:" || u.protocol === "https:"; } catch { valid = false; }
+			if (!valid) return { ok: false, error: "http.baseUrl must be a valid http(s) URL" };
+			http.baseUrl = trimmed;
 		}
 		if (h.password === null) http.password = null;
 		else if (typeof h.password === "string" && h.password) {
@@ -576,13 +581,10 @@ export function parseCustomModelOverridesBody(
 /** Response redaction for the Advanced OpenCode service password
  *  (attempt 13): the stored record keeps the credential server-side;
  *  API echoes strip it and expose only `passwordSet`. */
-export function redactOpenCodeAcpPassword(settings: UserSettings | null): UserSettings | null {
-	const http = settings?.opencodeAcp?.http;
-	if (!settings || !http) return settings;
-	const { password, ...rest } = http;
-	return { ...settings, opencodeAcp: { ...settings.opencodeAcp, http: { ...rest, ...(password ? { passwordSet: true } : {}) } } };
-}
-export const SETTINGS_SECTIONS = {
+export function redactOpenCodeAcpPassword(settings: UserSettings | null, hasPassword: boolean): UserSettings | null {
+	if (!settings?.opencodeAcp?.http) return settings;
+	return { ...settings, opencodeAcp: { ...settings.opencodeAcp, http: { ...settings.opencodeAcp.http, ...(hasPassword ? { passwordSet: true } : {}) } } };
+}export const SETTINGS_SECTIONS = {
 	general: parseGeneralSettingsBody,
 	chat: parseSettingsBody,
 	agent: parseAgentSettingsBody,

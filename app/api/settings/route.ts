@@ -16,7 +16,8 @@
  * with live legacy Deepgram key presence.
  */
 
-import { readSettingsSnapshot, fileAccessConfigurationError, keyValue, redactOpenCodeAcpPassword } from "@/src/server";
+import { OPENCODE_ACP_SERVICE_PASSWORD_KEY } from "@/src/core";
+import { readSettingsSnapshot, fileAccessConfigurationError, keyValue, redactOpenCodeAcpPassword, authStore } from "@/src/server";
 import { selectedDictationEngine } from "@/src/core";
 
 export const dynamic = "force-dynamic";
@@ -30,5 +31,5 @@ export async function GET() {
 	const dictationEngine = dictationRoutingValid
 		? selectedDictationEngine(settings?.dictation?.engine, Boolean(keyValue("DEEPGRAM_API_KEY")?.trim()))
 		: undefined;
-	return Response.json({ settings: redactOpenCodeAcpPassword(settings), dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
+	return Response.json({ settings: redactOpenCodeAcpPassword(settings, authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] !== undefined), dictationEngine, ...(fileAccessError ? { fileAccessError } : {}) }, { headers: { "Cache-Control": "no-store" } });
 }
