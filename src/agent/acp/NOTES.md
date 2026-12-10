@@ -41,28 +41,35 @@ External CLI panel, `OpenCode (ACP)`) or `LH_TEACH_DRIVER=acp` enables it;
 `LH_TEACH_DRIVER=pi` always wins. Unset everywhere means pi. When enabled
 but no qualifying opencode binary (>= 2.4.6) exists, turns fail closed with
 an actionable error. Model ownership: OpenCode owns the teaching model, its auth, and its
-billing. LH learns the advertised model set from a cached throwaway ACP
-probe session (`src/agent/acp/models.ts`: initialize -> session/new ->
-model configOption, async advertisement waited on; the mode set to
-`lh-teacher` is fatal to the probe if it fails) and surfaces it on
-GET /api/models as `teachingDriverModels` when the configured driver is
-ACP; the catalog serves last-good and re-probes in the background, never
-spawning per request (5m success TTL, 30s failure TTL; a failed re-probe
-retains last-good marked stale). The probe is fully DB-isolated: it
-spawns with XDG_DATA/CONFIG/STATE/CACHE + OPENCODE_CONFIG_DIR pointed at
-a throwaway root under the ACP session root (removed after each probe),
-so probe session rows never land in the user's live OpenCode DB. The
-probe data home is seeded with a throwaway 0600 copy of the server's
-own OpenCode auth (deleted with the root): measured live, unauthenticated
-advertisement is degraded (muse-ember missing), and teaching sessions
-already run under that same auth boundary. The composer stats-bar chip binds that surface:
-picking a model persists `opencodeAcp.model` in settings and the next
-turn pins the ACP session to it (fingerprint restart; a stale pin fails
-closed loudly, naming the pin). Pin precedence: `LH_ACP_MODEL` env >
-persisted UI pin > OpenCode default — the env pin always wins and the
-chip renders disabled in that state. Probe failure is fail-soft:
-unavailable surface, pi catalog untouched, turns run on OpenCode's
-default selection.
+billing. LH resolves ONE OpenCode service (attempt 13, see service.ts):
+the Advanced settings override (opencodeAcp.http: base URL, username,
+password, location directory, timeout) always wins; otherwise discovery
+reads the CLI service registry <configHome>/opencode/service.json
+({port, password} as written by `opencode serve --service`) and dials
+loopback at that port; otherwise no service. LearnHarness NEVER spawns
+`opencode serve`. The picker list comes from GET /api/model against the
+resolved service (Basic auth, stable LH-owned location directory —
+wrong directory returns empty), settled-snapshot semantics via the
+existing peek cache (5m success TTL, 30s failure TTL, last-good held
+marked stale, pending distinguished). Entries are tier-qualified
+providerID/id join keys, filtered to enabled non-deprecated chat
+models; cost is deliberately null ("Unpriced") — OpenCode catalog
+pricing is not LH pi pricing and OpenCode owns billing, so $-figures
+from it would mislead. Pin-time validation in teacher-session against
+the live ACP session advertisement remains the authority (a stale or
+unadvertised pin fails closed loudly, naming the pin). Pin precedence:
+LH_ACP_MODEL env > persisted UI pin > OpenCode default.
+
+Transport blocker (attempt 13 spike): ACP-over-WebSocket at /acp does
+NOT exist on opencode 2.4.6 (upstream PR #33220 not in this build; every
+candidate path returns the SPA shell, never 101; no acp-websocket
+command). Teaching therefore still runs on the stdio `opencode acp`
+spawn as an EXPLICIT fallback — the only spawn LH performs (never
+serve). When a WS-capable build is available, transport moves to the
+resolved service /acp behind the same AcpClient semantics; until then,
+service resolution governs the picker/status surfaces and stdio
+teaching is independent of whether a service is running.
+
 Plugin agent contributions thread instruction text into AGENTS.md; plugin
 tools are not bridged under ACP. `pose_question` is always-on (quiz
 adjudication), so tool toggles do not filter the bridge. Side-question

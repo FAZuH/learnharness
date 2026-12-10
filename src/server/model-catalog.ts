@@ -223,19 +223,19 @@ export function catalogContextLimits(): Map<string, number> {
  *  stale) + the effective pin resolution. OpenCode owns billing, so
  *  entries carry cost null (the menu reads "Unpriced", never fake $0). */
 function teachingDriverModelsSurface(): TeachingDriverModels {
-	const surface = peekOpenCodeAcpModels(true);
+	const surface = peekOpenCodeAcpModels(true, settingsStore.readSettings()?.opencodeAcp?.http);
 	const pin = acpEffectivePin();
 	return {
 		models: surface.models.map((m) => ({
 			id: m.id,
 			name: m.name ?? m.id,
-			provider: "opencode",
+			provider: m.providerId,
 			reasoning: false,
-			input: ["text" as const],
+			input: m.image ? ["text" as const, "image" as const] : ["text" as const],
 			supportedLevels: [],
 			cost: null,
-			contextWindow: null,
-			maxTokens: null,
+			contextWindow: m.contextWindow ?? null,
+			maxTokens: m.maxTokens ?? null,
 		})),
 		available: surface.available,
 		...(surface.defaultModel ? { defaultModel: surface.defaultModel } : {}),
