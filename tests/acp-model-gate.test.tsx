@@ -13,7 +13,7 @@ import React from "react";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { OpenCodeModelLabel, skipModelSetupGate } from "../components/setup-cta.tsx";
+import { skipModelSetupGate } from "../components/setup-cta.tsx";
 import type { ModelCatalogResponse } from "../src/core/index.ts";
 
 function catalog(teachingDriver: "acp" | "pi" | undefined): ModelCatalogResponse {
