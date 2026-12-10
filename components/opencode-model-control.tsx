@@ -73,6 +73,9 @@ export function OpenCodeModelControl({ onModelChange }: { onModelChange?: (model
 	}, [open, interactions]);
 
 	const savePin = useCallback(async (model: string | undefined) => {
+		// Sequence-bump on write: any read issued before this PUT that
+		// lands after the PUT response must not overwrite the write.
+		const seq = ++sectionReadSeq.current;
 		setError(null);
 		if (!section) { setError("Could not load settings — try again."); return; }
 		try {
@@ -87,7 +90,7 @@ export function OpenCodeModelControl({ onModelChange }: { onModelChange?: (model
 				return;
 			}
 			const stored = ((await res.json().catch(() => null)) as { settings?: UserSettings } | null)?.settings?.opencodeAcp;
-			setSection({ enabled: stored?.enabled === true, model: stored?.model });
+			if (sectionReadSeq.current === seq) setSection({ enabled: stored?.enabled === true, model: stored?.model });
 			setOpen(false);
 			notifySettingsSaved("opencodeAcp");
 		} catch {
