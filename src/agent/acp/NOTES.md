@@ -63,23 +63,35 @@ rejected loudly at PUT (never silent discovery fallthrough), and
 locationDirectory must stay inside the ACP session root (PUT 400 +
 resolution ignores escapes; never mkdirs outside).
 
-Named services (attempt 15): the single override became a list.
-settings.opencodeAcp.services[] holds entries {id, name, baseUrl,
-username?, locationDirectory?, timeoutMs?} and activeServiceId picks
-one (null = auto-discovered desktop service, shown in UI as a
-selectable read-only pseudo-entry that cannot be edited or removed).
-Resolution precedence: active entry > legacy http > discovery
-(<configHome>/opencode/service.json) > none. A legacy attempt-13/14
-http override migrates on read/write to services[0] with id
-legacy-override, name "Override", active; its credential is copied
-from the legacy auth key to the per-id key
-OPENCODE_ACP_SERVICE_PASSWORD_<ID sanitized>. Per-service passwords
-live only in the auth store (write-only; GET echoes passwordSet),
-removing a service deletes its key, and an unknown activeServiceId is
-a loud PUT 400. The status route reports a per-service probe summary
-(password-free) and switching the active service invalidates the
-models cache. Teaching turns still run via the local opencode acp
-binary; services govern the model list only.
+Named services (attempt 15; credential lifecycle hardened attempt 16):
+the single override became a list. settings.opencodeAcp.services[]
+holds entries {id, name, baseUrl, username?, locationDirectory?,
+timeoutMs?} and activeServiceId picks one (null = auto-discovered
+desktop service, shown in UI as a selectable read-only pseudo-entry
+that cannot be edited or removed). Resolution precedence: active
+entry > legacy http > discovery (<configHome>/opencode/service.json)
+> none. A legacy attempt-13/14 http override migrates on read/write
+to services[0] with id legacy-override, name "Override", active; the
+migration MOVES the credential (attempt 16): the legacy auth key is
+consumed into the per-id key OPENCODE_ACP_SERVICE_PASSWORD_<ID> and
+deleted, so an explicit clear can never resurrect from a stale copy.
+After migration the legacy-override entry is canonical — legacy http
+writes deterministically TARGET it (same fields + credential, option
+1b), http:null removes the entry and both credential keys, and
+http.password:null clears its credential; a PUT mixing services[] and
+http is a loud 400. PUTs are atomic: every validation (activeServiceId
+membership, location containment, id rules) runs before any auth-store
+mutation, so a rejected PUT leaves the auth store byte-identical.
+Service ids that collide after auth-key normalization (case/separator
+folding, e.g. svc-a vs svc_a) are rejected at PUT (400 naming the
+pair); hand-edited stored lists collapse first-wins at read. The
+reserved pseudo id __discovered__ is rejected as a real service id
+and dropped from stored lists. Per-service passwords live only in
+the auth store (write-only; GET echoes passwordSet). The status
+route reports a per-service probe summary (password-free) and
+switching the active service invalidates the models cache. Teaching
+turns still run via the local opencode acp binary; services govern
+the model list only.
 
 Pin-time validation in teacher-session against
 the live ACP session advertisement remains the authority (a stale or

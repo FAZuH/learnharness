@@ -31,7 +31,7 @@
  */
 
 import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
-import { OPENCODE_ACP_SERVICE_PASSWORD_KEY, openCodeAcpServicePasswordKey } from "@/src/core";
+import { OPENCODE_ACP_LEGACY_SERVICE_ID, OPENCODE_ACP_SERVICE_PASSWORD_KEY, openCodeAcpServicePasswordKey } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -128,40 +128,59 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 		}
 	}
 
-	// opencodeAcp credential/services merge (attempts 14-15): the section
+	// opencodeAcp credential/services merge (attempts 14-16): the section
 	// is replace-whole EXCEPT credentials, which innocent writers must
 	// not wipe. services absent -> stored list+active preserved (chip
 	// pick); services present -> list replaces, per-service password
 	// string sets its auth key / null clears only that credential /
-	// absent preserves it, removed ids delete their auth keys;
-	// activeServiceId present must name a listed service or be null
-	// (discovery default), absent preserves (or nulls if it vanished).
-	// Legacy http (migration window): absent preserves wholesale,
-	// present replaces fields with the same password rules against the
-	// legacy key, null clears http+credential. When services are
-	// present the legacy http block is dropped (sanitizer migrated it).
+	// absent preserves it, removed ids delete their auth keys (removing
+	// legacy-override also deletes the legacy key); activeServiceId
+	// present must name a listed service or be null.
+	// Legacy http: pre-migration it is stored as-is (attempt 14). AFTER
+	// migration the legacy-override entry in services[] is canonical, so
+	// legacy http writes deterministically TARGET that entry (fields +
+	// credential) instead of being silently ignored (attempt 16, option
+	// 1b); http:null removes the migrated entry and both credential
+	// keys. Mixed services+http writes are a loud 400. ALL validation
+	// runs before ANY auth-store mutation (attempt 16 atomicity):
+	// credential ops are planned, then applied only after every check
+	// passes, so a rejected PUT leaves the auth store byte-identical.
 	if (section === "opencodeAcp") {
 		const parsedSection = parsed.settings as { enabled?: boolean; model?: string; http?: { baseUrl?: string; password?: string | null; username?: string; locationDirectory?: string; timeoutMs?: number } | null; services?: Array<{ id: string; name: string; baseUrl: string; username?: string; locationDirectory?: string; timeoutMs?: number; password?: string | null }>; activeServiceId?: string | null };
 		const stored = record.opencodeAcp;
 		let servicesOut = stored?.services;
 		let activeOut = stored?.activeServiceId;
 		let httpOut = stored?.http;
+		const credOps: Array<{ key: string; value?: string }> = [];
+		const planSet = (key: string, value: string) => { credOps.push({ key, value }); };
+		const planDelete = (key: string) => { credOps.push({ key }); };
 		try {
-			if (parsedSection.services !== undefined) {
-				for (const svc of parsedSection.services) {
+			const hasServices = parsedSection.services !== undefined;
+			const hasHttp = parsedSection.http !== undefined;
+			if (hasServices && hasHttp) {
+				return Response.json({ error: "send services[] or the legacy http override, not both (the migrated legacy-override entry lives in services[])" }, { status: 400 });
+			}
+			if (hasServices) {
+				for (const svc of parsedSection.services!) {
 					if (svc.locationDirectory && !openCodeAcpLocationContained(svc.locationDirectory)) {
 						return Response.json({ error: "service locationDirectory must be inside the LearnHarness ACP session root" }, { status: 400 });
 					}
 				}
-				const incomingIds = new Set(parsedSection.services.map((svc) => svc.id));
+				const incomingIds = new Set(parsedSection.services!.map((svc) => svc.id));
 				for (const old of stored?.services ?? []) {
-					if (!incomingIds.has(old.id)) authStore.deleteAuthVar(openCodeAcpServicePasswordKey(old.id));
+					if (!incomingIds.has(old.id)) {
+						planDelete(openCodeAcpServicePasswordKey(old.id));
+						if (old.id === OPENCODE_ACP_LEGACY_SERVICE_ID) planDelete(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+					}
 				}
-				for (const svc of parsedSection.services) {
-					if (typeof svc.password === "string" && svc.password) authStore.setAuthVar(openCodeAcpServicePasswordKey(svc.id), svc.password);
-					else if (svc.password === null) authStore.deleteAuthVar(openCodeAcpServicePasswordKey(svc.id));
+				for (const svc of parsedSection.services!) {
+					if (typeof svc.password === "string" && svc.password) planSet(openCodeAcpServicePasswordKey(svc.id), svc.password);
+					else if (svc.password === null) {
+						planDelete(openCodeAcpServicePasswordKey(svc.id));
+						if (svc.id === OPENCODE_ACP_LEGACY_SERVICE_ID) planDelete(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+					}
 				}
-				servicesOut = parsedSection.services.map(({ password: _pw, ...rest }) => rest);
+				servicesOut = parsedSection.services!.map(({ password: _pw, ...rest }) => rest);
 				httpOut = undefined;
 			}
 			if (parsedSection.activeServiceId !== undefined) {
@@ -172,20 +191,48 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 			} else if (activeOut && !(servicesOut ?? []).some((svc) => svc.id === activeOut)) {
 				activeOut = null;
 			}
-			if (parsedSection.services === undefined && parsedSection.http !== undefined) {
+			if (!hasServices && hasHttp) {
+				const legacyIdx = (servicesOut ?? []).findIndex((svc) => svc.id === OPENCODE_ACP_LEGACY_SERVICE_ID);
 				if (parsedSection.http === null) {
-					authStore.deleteAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+					planDelete(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+					planDelete(openCodeAcpServicePasswordKey(OPENCODE_ACP_LEGACY_SERVICE_ID));
+					if (legacyIdx >= 0) {
+						servicesOut = (servicesOut ?? []).filter((svc) => svc.id !== OPENCODE_ACP_LEGACY_SERVICE_ID);
+						if (activeOut === OPENCODE_ACP_LEGACY_SERVICE_ID) activeOut = null;
+					}
 					httpOut = undefined;
 				} else {
-					const p = parsedSection.http;
+					const p = parsedSection.http!;
 					if (p.locationDirectory && !openCodeAcpLocationContained(p.locationDirectory)) {
 						return Response.json({ error: "http.locationDirectory must be inside the LearnHarness ACP session root" }, { status: 400 });
 					}
-					if (typeof p.password === "string" && p.password) authStore.setAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY, p.password);
-					else if (p.password === null) authStore.deleteAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
-					const { password: _pw, ...rest } = p;
-					httpOut = Object.keys(rest).length ? rest : undefined;
+					if (legacyIdx >= 0) {
+						const entry = { ...(servicesOut ?? [])[legacyIdx]! };
+						if (p.baseUrl !== undefined) entry.baseUrl = p.baseUrl;
+						if (p.username !== undefined) entry.username = p.username;
+						if (p.locationDirectory !== undefined) entry.locationDirectory = p.locationDirectory;
+						if (p.timeoutMs !== undefined) entry.timeoutMs = p.timeoutMs;
+						servicesOut = (servicesOut ?? []).map((svc, i) => (i === legacyIdx ? entry : svc));
+						if (typeof p.password === "string" && p.password) {
+							planSet(openCodeAcpServicePasswordKey(OPENCODE_ACP_LEGACY_SERVICE_ID), p.password);
+							planDelete(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+						} else if (p.password === null) {
+							planDelete(openCodeAcpServicePasswordKey(OPENCODE_ACP_LEGACY_SERVICE_ID));
+							planDelete(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+						}
+						httpOut = undefined;
+					} else {
+						if (typeof p.password === "string" && p.password) planSet(OPENCODE_ACP_SERVICE_PASSWORD_KEY, p.password);
+						else if (p.password === null) planDelete(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+						const { password: _pw, ...rest } = p;
+						httpOut = Object.keys(rest).length ? rest : undefined;
+					}
 				}
+			}
+			// Apply credential ops only now: every validation above passed.
+			for (const op of credOps) {
+				if (op.value === undefined) authStore.deleteAuthVar(op.key);
+				else authStore.setAuthVar(op.key, op.value);
 			}
 		} catch {
 			return Response.json({ error: "Unable to store the OpenCode backend credential." }, { status: 500 });

@@ -30,7 +30,7 @@ import type {
 	ModelSlot,
 	RoleModelOverride,
 } from "../core/settings.ts";
-import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, isOpenCodeAcpServiceId, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
+import { BACKGROUND_MODEL_ROLES, CACHE_RETENTIONS, COMPACTION_THRESHOLD_FLOOR, CUSTOM_MODEL_PIN_FLOOR, DISCLOSURE_KINDS, EXTRACTION_CHUNK_TOKENS_FLOOR, isTranscriptMaxWidth, isOpenCodeAcpServiceId, normalizedOpenCodeAcpServiceId, OPENCODE_ACP_DISCOVERED_SERVICE_ID, MODEL_SLOTS, TRANSCRIPT_WIDTH_MAX_REM, TRANSCRIPT_WIDTH_MIN_REM } from "../core/settings.ts";
 import { WRITABLE_TOOL_KEYS } from "../core/pending.ts";
 import { isSearchEngineId, SEARCH_ENGINES } from "../core/search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel } from "../core/dictation.ts";
@@ -156,7 +156,11 @@ export function parseOpenCodeAcpSettingsBody(body: unknown): SettingsBodyResult<
 			const h = asRecord(item);
 			if (!h) return { ok: false, error: "each service must be an object" };
 			if (!isOpenCodeAcpServiceId(h.id)) return { ok: false, error: "service id must match [A-Za-z0-9_-]{1,64}" };
+			if (h.id === OPENCODE_ACP_DISCOVERED_SERVICE_ID) return { ok: false, error: "service id \"__discovered__\" is reserved for the auto-discovered service" };
 			if (seen.has(h.id)) return { ok: false, error: "duplicate service id " + h.id };
+			const norm = normalizedOpenCodeAcpServiceId(h.id);
+			const prior = services.find((s) => normalizedOpenCodeAcpServiceId(s.id) === norm);
+			if (prior) return { ok: false, error: "service id \"" + h.id + "\" collides with \"" + prior.id + "\" after normalization (shared credential key)" };
 			seen.add(h.id);
 			if (typeof h.name !== "string" || !h.name.trim() || h.name.length > 100) return { ok: false, error: "service name must be a non-empty string" };
 			if (typeof h.baseUrl !== "string" || !h.baseUrl.trim() || h.baseUrl.length > 500) return { ok: false, error: "service baseUrl must be a valid http(s) URL" };

@@ -113,15 +113,28 @@ function extractLegacyAcpPassword(record: unknown): string | undefined {
 function migrateLegacyAcpPassword(record: unknown): void {
 	try {
 		const legacy = extractLegacyAcpPassword(record);
-		if (legacy && !authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY]) authStore.setAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY, legacy);
-		// Attempt-15: also mirror into the migrated service's per-id key when
-		// a legacy http override is present (sanitizer synthesizes the entry).
+		// Attempt-16 MOVE semantics: the migrated legacy-override entry owns
+		// the credential under its per-id key. Once a source credential is
+		// consumed into per-id, the legacy key is DELETED so a later explicit
+		// clear of per-id can never resurrect from a stale copy. The copy
+		// runs only when the sanitizer will actually produce the entry:
+		// services[] carries it, or no services[] and a legacy http baseUrl
+		// (which synthesizes it). A services[] without the entry drops http,
+		// so its credential simply lands on the legacy key (attempt-14).
 		const section = (record as { opencodeAcp?: { http?: { baseUrl?: unknown }; services?: Array<{ id?: unknown }> } })?.opencodeAcp;
-		const hasLegacyEntry = typeof section?.http?.baseUrl === "string" && section.http.baseUrl.trim() || section?.services?.some((svc) => svc.id === OPENCODE_ACP_LEGACY_SERVICE_ID);
+		const servicesPresent = Array.isArray(section?.services);
+		const hasLegacyEntry = servicesPresent
+			? section?.services?.some((svc) => svc.id === OPENCODE_ACP_LEGACY_SERVICE_ID)
+			: typeof section?.http?.baseUrl === "string" && !!section.http.baseUrl.trim();
 		if (hasLegacyEntry) {
 			const perId = openCodeAcpServicePasswordKey(OPENCODE_ACP_LEGACY_SERVICE_ID);
 			const source = legacy ?? (authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY] as string | undefined);
-			if (source && !authStore.authVars()[perId]) authStore.setAuthVar(perId, source);
+			if (source) {
+				if (!authStore.authVars()[perId]) authStore.setAuthVar(perId, source);
+				authStore.deleteAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY);
+			}
+		} else if (legacy && !authStore.authVars()[OPENCODE_ACP_SERVICE_PASSWORD_KEY]) {
+			authStore.setAuthVar(OPENCODE_ACP_SERVICE_PASSWORD_KEY, legacy);
 		}
 	} catch { /* fail-soft: sanitizer still strips the field from the record */ }
 }

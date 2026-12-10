@@ -49,7 +49,7 @@ test("password at rest: settings.json never contains the secret; auth store does
 	await setPasswordViaRoute();
 	const settingsBytes = fs.readFileSync(SETTINGS_FILE, "utf8");
 	assert.ok(!settingsBytes.includes(SECRET), "settings.json must not contain the secret");
-	assert.equal(authStore.authVars()[KEY], SECRET);
+	assert.equal(authStore.authVars()[pwKey("legacy-override")], SECRET, "credential lives at the migrated entry per-id key (attempt 16 move)");
 	if (process.platform !== "win32") {
 		assert.equal(fs.statSync(AUTH_FILE).mode & 0o777, 0o600, "auth.json 0600");
 		assert.equal(fs.statSync(SETTINGS_FILE).mode & 0o777, 0o600, "settings.json 0600 after write");
@@ -67,8 +67,8 @@ test("chip-shaped PUT {enabled,model} preserves override http + credential", asy
 	assert.equal(res.status, 200);
 	const record = readSettings();
 	assert.equal(record?.opencodeAcp?.services?.[0]?.baseUrl, BASE, "override preserved as services entry");
-	assert.equal(authStore.authVars()[KEY], SECRET, "credential preserved");
-	const resolved = resolveOpenCodeService({ http: record?.opencodeAcp?.http, services: record?.opencodeAcp?.services, activeServiceId: record?.opencodeAcp?.activeServiceId }, { legacy: authStore.authVars()[KEY] as string | undefined });
+	assert.equal(authStore.authVars()[pwKey("legacy-override")], SECRET, "credential preserved at per-id key");
+	const resolved = resolveOpenCodeService({ http: record?.opencodeAcp?.http, services: record?.opencodeAcp?.services, activeServiceId: record?.opencodeAcp?.activeServiceId }, { byId: (i) => authStore.authVars()[pwKey(i)] as string | undefined });
 	assert.equal(resolved?.password, SECRET, "resolution still authenticates");
 });
 
@@ -77,7 +77,7 @@ test("toggle-shaped PUT with http fields but no password preserves credential", 
 	await setPasswordViaRoute();
 	const res = await put({ enabled: false, model: "opencode/muse-ember-1.1-free", http: { baseUrl: BASE, username: "opencode" } });
 	assert.equal(res.status, 200);
-	assert.equal(authStore.authVars()[KEY], SECRET);
+	assert.equal(authStore.authVars()[pwKey("legacy-override")], SECRET);
 	assert.equal(readSettings()?.opencodeAcp?.services?.[0]?.baseUrl, BASE);
 });
 
@@ -85,9 +85,9 @@ test("blank-password advanced save preserves credential; new password replaces",
 	setup(t);
 	await setPasswordViaRoute();
 	await put({ enabled: true, http: { baseUrl: BASE } });
-	assert.equal(authStore.authVars()[KEY], SECRET, "blank preserves");
+	assert.equal(authStore.authVars()[pwKey("legacy-override")], SECRET, "blank preserves");
 	await put({ enabled: true, http: { baseUrl: BASE, password: "NEW-PW-2" } });
-	assert.equal(authStore.authVars()[KEY], "NEW-PW-2", "explicit string replaces");
+	assert.equal(authStore.authVars()[pwKey("legacy-override")], "NEW-PW-2", "explicit string replaces");
 });
 
 test("password:null clears ONLY the credential, sibling http retained", async (t) => {
@@ -125,11 +125,12 @@ test("legacy plaintext http.password in settings.json is scrubbed to auth store 
 	fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ version: 1, opencodeAcp: { enabled: true, http: { baseUrl: BASE, password: SECRET } } }));
 	const record = readSettings();
 	assert.equal((record?.opencodeAcp?.http as { password?: string } | undefined)?.password, undefined, "sanitized record drops plaintext");
-	assert.equal(authStore.authVars()[KEY], SECRET, "migrated to auth store once");
+	assert.equal(authStore.authVars()[pwKey("legacy-override")], SECRET, "migrated to auth store once (per-id, move semantics)");
+	assert.equal(authStore.authVars()[KEY], undefined, "legacy key consumed by the move");
 	const res = await put({ enabled: true, model: "opencode/big-pickle" });
 	assert.equal(res.status, 200);
 	assert.ok(!fs.readFileSync(SETTINGS_FILE, "utf8").includes(SECRET), "scrubbed from disk on next write");
-	assert.equal(authStore.authVars()[KEY], SECRET, "credential survives scrub");
+	assert.equal(authStore.authVars()[pwKey("legacy-override")], SECRET, "credential survives scrub");
 });
 
 test("invalid override baseUrl is a loud PUT error, not silent fallthrough", async (t) => {
@@ -218,4 +219,147 @@ test("resolution precedence: active entry beats discovery; null active falls bac
 	assert.equal(r2?.baseUrl, "http://127.0.0.1:4567", "null active uses discovery");
 	assert.equal(r2?.source, "discovered");
 	assert.equal(r2?.password, "disc-pw");
+});
+
+// --- Attempt 16: credential lifecycle around migration (reviewer majors) ---
+
+function resolveNow() {
+	const r = readSettings();
+	return resolveOpenCodeService(
+		{ http: r?.opencodeAcp?.http, services: r?.opencodeAcp?.services, activeServiceId: r?.opencodeAcp?.activeServiceId },
+		{ legacy: authStore.authVars()[KEY] as string | undefined, byId: (i) => authStore.authVars()[pwKey(i)] as string | undefined });
+}
+
+const LEGACY_ID = "legacy-override";
+
+function cleanKeys(t: TestContext, ids: string[]) {
+	for (const id of ids) { try { authStore.deleteAuthVar(pwKey(id)); } catch { /* absent ok */ } }
+	t.after(() => { for (const id of ids) { try { authStore.deleteAuthVar(pwKey(id)); } catch { /* absent ok */ } } });
+}
+
+test("a16: legacy http PUT after migration updates the migrated entry + credential (never silent-ignore)", async (t) => {
+	setup(t); cleanKeys(t, [LEGACY_ID]);
+	delete process.env.XDG_CONFIG_HOME;
+	await setPasswordViaRoute();
+	assert.equal(readSettings()?.opencodeAcp?.services?.[0]?.id, LEGACY_ID, "migrated entry exists");
+	const res = await put({ enabled: true, http: { baseUrl: "http://127.0.0.1:9999", password: "PW2-NEW" } });
+	assert.equal(res.status, 200);
+	const record = readSettings();
+	assert.equal(record?.opencodeAcp?.services?.[0]?.baseUrl, "http://127.0.0.1:9999", "stored entry carries the new baseUrl");
+	const resolved = resolveNow();
+	assert.equal(resolved?.baseUrl, "http://127.0.0.1:9999", "resolution uses the new baseUrl");
+	assert.equal(resolved?.password, "PW2-NEW", "resolution uses the new credential");
+});
+
+test("a16: http:null after migration clears the migrated override entirely", async (t) => {
+	setup(t); cleanKeys(t, [LEGACY_ID]);
+	const xdgEmpty = fs.mkdtempSync(join(tmpdir(), "lh-acp-xdg-empty-"));
+	process.env.XDG_CONFIG_HOME = xdgEmpty;
+	t.after(() => { fs.rmSync(xdgEmpty, { recursive: true, force: true }); delete process.env.XDG_CONFIG_HOME; });
+	await setPasswordViaRoute();
+	readSettings();
+	const res = await put({ enabled: true, http: null });
+	assert.equal(res.status, 200);
+	assert.ok(!(readSettings()?.opencodeAcp?.services ?? []).some((s) => s.id === LEGACY_ID), "migrated entry removed");
+	assert.equal(authStore.authVars()[pwKey(LEGACY_ID)], undefined, "per-id credential deleted");
+	assert.equal(authStore.authVars()[KEY], undefined, "legacy credential deleted");
+	assert.equal(resolveNow(), undefined, "resolution no longer override");
+});
+
+test("a16: http password:null after migration clears only the migrated credential", async (t) => {
+	setup(t); cleanKeys(t, [LEGACY_ID]);
+	await setPasswordViaRoute();
+	readSettings();
+	const res = await put({ enabled: true, http: { baseUrl: BASE, password: null } });
+	assert.equal(res.status, 200);
+	assert.equal(authStore.authVars()[pwKey(LEGACY_ID)], undefined, "per-id credential cleared");
+	assert.equal(authStore.authVars()[KEY], undefined, "legacy credential cleared");
+	const resolved = resolveNow();
+	assert.equal(resolved?.baseUrl, BASE, "entry retained with its baseUrl");
+	assert.equal(resolved?.password, undefined, "resolution carries no credential");
+});
+
+test("a16: migration MOVES the legacy credential (legacy key consumed, per-id receives it)", async (t) => {
+	setup(t); cleanKeys(t, [LEGACY_ID]);
+	await setPasswordViaRoute();
+	readSettings();
+	assert.equal(authStore.authVars()[pwKey(LEGACY_ID)], SECRET, "per-id key received the credential");
+	assert.equal(authStore.authVars()[KEY], undefined, "legacy key consumed by the move");
+});
+
+test("a16: cleared migrated credential stays cleared across repeated reads (no resurrection)", async (t) => {
+	setup(t); cleanKeys(t, [LEGACY_ID]);
+	await setPasswordViaRoute();
+	readSettings();
+	const entry = { id: LEGACY_ID, name: "Override", baseUrl: BASE, password: null };
+	const res = await put({ enabled: true, services: [entry], activeServiceId: LEGACY_ID });
+	assert.equal(res.status, 200);
+	assert.equal(authStore.authVars()[pwKey(LEGACY_ID)], undefined, "cleared at PUT");
+	readSettings(); readSettings();
+	assert.equal(authStore.authVars()[pwKey(LEGACY_ID)], undefined, "still cleared after re-reads");
+	assert.equal(authStore.authVars()[KEY], undefined, "legacy key absent (nothing to resurrect from)");
+});
+
+test("a16: PUT is atomic — unknown activeServiceId 400 leaves the auth store byte-identical", async (t) => {
+	setup(t); cleanKeys(t, ["svc-keep", "svc-new"]);
+	await put({ enabled: true, services: [{ id: "svc-keep", name: "Keep", baseUrl: BASE, password: "PW-KEEP" }], activeServiceId: "svc-keep" });
+	const authBefore = fs.readFileSync(AUTH_FILE, "utf8");
+	const settingsBefore = fs.readFileSync(SETTINGS_FILE, "utf8");
+	const res = await put({ enabled: true, services: [{ id: "svc-new", name: "New", baseUrl: "http://127.0.0.1:5001", password: "PW-NEW" }], activeServiceId: "svc-unknown" });
+	assert.equal(res.status, 400);
+	assert.equal(fs.readFileSync(AUTH_FILE, "utf8"), authBefore, "auth store untouched by the rejected PUT");
+	assert.equal(fs.readFileSync(SETTINGS_FILE, "utf8"), settingsBefore, "settings untouched by the rejected PUT");
+});
+
+test("a16: ids colliding after normalization are rejected at PUT (400)", async (t) => {
+	setup(t); cleanKeys(t, ["svc-a", "svc_a"]);
+	const res = await put({ enabled: true, services: [
+		{ id: "svc-a", name: "A dash", baseUrl: BASE, password: "PW-A" },
+		{ id: "svc_a", name: "A underscore", baseUrl: "http://127.0.0.1:5002", password: "PW-B" },
+	], activeServiceId: "svc-a" });
+	assert.equal(res.status, 400, "svc-a / svc_a collide in the auth key space");
+});
+
+test("a16: stored colliding ids collapse first-wins at read (deterministic, no second entry)", async (t) => {
+	setup(t); cleanKeys(t, ["svc-a", "svc_a"]);
+	fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ version: 1, opencodeAcp: { enabled: true, services: [
+		{ id: "svc-a", name: "First", baseUrl: BASE },
+		{ id: "svc_a", name: "Second", baseUrl: "http://127.0.0.1:5003" },
+	], activeServiceId: "svc_a" } }));
+	const record = readSettings();
+	const svcs = record?.opencodeAcp?.services ?? [];
+	assert.deepEqual(svcs.map((s) => s.id), ["svc-a"], "first entry wins; colliding second dropped");
+	assert.equal(svcs[0]?.baseUrl, BASE);
+});
+
+test("a16: reserved sentinel id __discovered__ is rejected at PUT (400)", async (t) => {
+	setup(t); cleanKeys(t, ["__discovered__"]);
+	const res = await put({ enabled: true, services: [{ id: "__discovered__", name: "Fake", baseUrl: BASE, password: "PW-X" }], activeServiceId: "__discovered__" });
+	assert.equal(res.status, 400, "the UI pseudo-entry id can never be a real service");
+});
+
+test("a16: a stored sentinel-id entry is dropped at read (pseudo-row only, never credential-holding)", async (t) => {
+	setup(t); cleanKeys(t, ["__discovered__"]);
+	fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ version: 1, opencodeAcp: { enabled: true, services: [
+		{ id: "__discovered__", name: "Fake", baseUrl: BASE },
+		{ id: "svc-real", name: "Real", baseUrl: "http://127.0.0.1:5004" },
+	], activeServiceId: "__discovered__" } }));
+	const record = readSettings();
+	assert.deepEqual((record?.opencodeAcp?.services ?? []).map((s) => s.id), ["svc-real"], "sentinel entry dropped, real entry kept");
+});
+
+test("a16: removing legacy-override deletes BOTH per-id and legacy credentials", async (t) => {
+	setup(t); cleanKeys(t, [LEGACY_ID, "svc-other"]);
+	await setPasswordViaRoute();
+	readSettings();
+	const res = await put({ enabled: true, services: [{ id: "svc-other", name: "Other", baseUrl: "http://127.0.0.1:5005" }], activeServiceId: "svc-other" });
+	assert.equal(res.status, 200);
+	assert.equal(authStore.authVars()[pwKey(LEGACY_ID)], undefined, "per-id credential deleted");
+	assert.equal(authStore.authVars()[KEY], undefined, "legacy credential deleted (no resurrection path)");
+});
+
+test("a16: services[] and legacy http in one PUT are rejected loudly (never silently dropped)", async (t) => {
+	setup(t); cleanKeys(t, ["svc-mix"]);
+	const res = await put({ enabled: true, services: [{ id: "svc-mix", name: "Mix", baseUrl: BASE }], http: { baseUrl: "http://127.0.0.1:5006", password: "PW-MIX" } });
+	assert.equal(res.status, 400, "mixed write must be explicit: services[] is authoritative");
 });

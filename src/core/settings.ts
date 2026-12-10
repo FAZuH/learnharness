@@ -966,9 +966,21 @@ export interface OpenCodeAcpServiceStored {
 /** Stable id of the migrated legacy single override (attempt 13/14 http). */
 export const OPENCODE_ACP_LEGACY_SERVICE_ID = "legacy-override";
 
+/** UI pseudo-entry id for the auto-discovered desktop service (attempt 15).
+ *  Reserved: never a real service id on the server (attempt 16) — PUTs
+ *  naming it are rejected and stored entries carrying it are dropped. */
+export const OPENCODE_ACP_DISCOVERED_SERVICE_ID = "__discovered__";
+
+/** Auth-key-space normalization of a service id (attempt 16): two ids with
+ *  the same normalized form would share one credential key, so the PUT
+ *  parser rejects such pairs and the sanitizer keeps the first. */
+export function normalizedOpenCodeAcpServiceId(id: string): string {
+	return id.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
+}
+
 /** Per-service auth-store key for the service password. */
 export function openCodeAcpServicePasswordKey(id: string): string {
-	return OPENCODE_ACP_SERVICE_PASSWORD_KEY + "_" + id.replace(/[^A-Za-z0-9]/g, "_").toUpperCase();
+	return OPENCODE_ACP_SERVICE_PASSWORD_KEY + "_" + normalizedOpenCodeAcpServiceId(id);
 }
 
 /** Service id shape accepted from clients (uuids and legacy id included). */
@@ -987,7 +999,7 @@ export interface OpenCodeAcpHttpStored {
 function sanitizeAcpService(raw: unknown): OpenCodeAcpServiceStored | undefined {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const h = raw as Record<string, unknown>;
-	if (!isOpenCodeAcpServiceId(h.id)) return undefined;
+	if (!isOpenCodeAcpServiceId(h.id) || h.id === OPENCODE_ACP_DISCOVERED_SERVICE_ID) return undefined;
 	if (typeof h.name !== "string" || !h.name.trim() || h.name.length > 100) return undefined;
 	if (typeof h.baseUrl !== "string" || !h.baseUrl.trim() || h.baseUrl.length > 500) return undefined;
 	let validUrl = false;
@@ -1021,8 +1033,9 @@ function opencodeAcpSection(raw: Record<string, unknown>): UserSettings["opencod
 		services = [];
 		for (const item of raw.services) {
 			const svc = sanitizeAcpService(item);
-			if (!svc || seen.has(svc.id)) continue;
-			seen.add(svc.id);
+			const norm = svc ? normalizedOpenCodeAcpServiceId(svc.id) : "";
+			if (!svc || seen.has(norm)) continue;
+			seen.add(norm);
 			services.push(svc);
 			if (services.length >= 20) break;
 		}

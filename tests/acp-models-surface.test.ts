@@ -279,7 +279,8 @@ describe("opencodeAcp settings body + round-trip (incl http override)", () => {
 			assert.equal(read?.opencodeAcp?.model, MUSE);
 			assert.equal(read?.opencodeAcp?.services?.[0]?.baseUrl, "http://127.0.0.1:4096");
 			const { authStore } = await import("../src/store/auth.ts");
-			assert.equal(authStore.authVars()["OPENCODE_ACP_SERVICE_PASSWORD"], PW, "direct-store password migrated to auth store");
+			assert.equal(authStore.authVars()["OPENCODE_ACP_SERVICE_PASSWORD_LEGACY_OVERRIDE"], PW, "direct-store password migrated to auth store (per-id key, attempt-16 move)");
+			assert.equal(authStore.authVars()["OPENCODE_ACP_SERVICE_PASSWORD"], undefined, "legacy key consumed by the move");
 			assert.equal((read?.opencodeAcp?.http as { password?: string } | undefined)?.password, undefined);
 		} finally {
 			if (previous) settingsStore.writeSettings(previous); else settingsStore.writeSettings({ version: 1 });
