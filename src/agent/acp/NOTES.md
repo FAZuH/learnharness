@@ -55,7 +55,15 @@ marked stale, pending distinguished). Entries are tier-qualified
 providerID/id join keys, filtered to enabled non-deprecated chat
 models; cost is deliberately null ("Unpriced") — OpenCode catalog
 pricing is not LH pi pricing and OpenCode owns billing, so $-figures
-from it would mislead. Pin-time validation in teacher-session against
+from it would mislead. Base URL policy (attempt 14, conscious decision): trusted-remote. Any
+valid http(s) override URL is accepted — the owner intent is to point
+LH at ANY OpenCode service (desktop, isolated, remote); credentials go
+only to the exact configured origin via Basic auth, invalid URLs are
+rejected loudly at PUT (never silent discovery fallthrough), and
+locationDirectory must stay inside the ACP session root (PUT 400 +
+resolution ignores escapes; never mkdirs outside).
+
+Pin-time validation in teacher-session against
 the live ACP session advertisement remains the authority (a stale or
 unadvertised pin fails closed loudly, naming the pin). Pin precedence:
 LH_ACP_MODEL env > persisted UI pin > OpenCode default.
