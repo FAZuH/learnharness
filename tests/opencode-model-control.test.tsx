@@ -23,8 +23,8 @@ let root: Root | undefined, host: HTMLDivElement | undefined;
 
 const MUSE = "opencode/muse-ember-1.1-free";
 const PICKLE = "opencode/big-pickle";
-const entry = (id: string, name?: string): ModelCatalogEntry => ({
-	id, name: name ?? id, provider: "opencode", reasoning: false, input: ["text"],
+const entry = (id: string, name?: string, provider = "opencode"): ModelCatalogEntry => ({
+	id, name: name ?? id, provider, reasoning: false, input: ["text"],
 	supportedLevels: [], cost: null, contextWindow: null, maxTokens: null,
 });
 
@@ -37,7 +37,7 @@ function fixture(opts: { pinSource: "env" | "settings" | "default"; initialPin?:
 	const pendingGets: Array<{ resolve: (r: Response) => void }> = [];
 	const envPin = opts.pinSource === "env" ? (opts.initialPin ?? MUSE) : undefined;
 	const surface = (): TeachingDriverModels => ({
-		models: [entry(MUSE, "Muse Ember"), entry(PICKLE)],
+		models: [entry(MUSE, "Muse Ember"), entry(PICKLE), entry("opencode-go/muse-ember-1.1-free", "Muse Ember Go", "opencode-go")],
 		available: true,
 		defaultModel: PICKLE,
 		pinSource: envPin ? "env" : pinState ? "settings" : "default",
@@ -151,3 +151,16 @@ test("held current-seq read landing after PUT does not regress chip state", asyn
 	await act(async () => row2!.click());
 	assert.deepEqual(fx.puts[1], { enabled: true, model: MUSE }, "no regression to stale enabled/model");
 });
+
+test("pin row highlights across providers; subtitle has no doubled prefix", async () => {
+	const fx = fixture({ pinSource: "settings", initialPin: "opencode-go/muse-ember-1.1-free" });
+	assert.ok(fx);
+	await mount();
+	await act(async () => chip().click());
+	const goRow = document.querySelector<HTMLButtonElement>('[data-testid="model-option-opencode-go_muse-ember-1_1-free"]');
+	assert.ok(goRow, "opencode-go muse row present");
+	assert.match(goRow!.className, /bg-muted\/60/, "current pin row highlighted by provider+id");
+	assert.ok((goRow!.textContent ?? "").includes("opencode-go · muse-ember-1.1-free"), "subtitle strips duplicated provider prefix: " + goRow!.textContent);
+	assert.ok(!(goRow!.textContent ?? "").includes("opencode-go · opencode-go/"), "no doubled prefix");
+});
+

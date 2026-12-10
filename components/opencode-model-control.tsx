@@ -129,8 +129,10 @@ export function OpenCodeModelControl({ onModelChange }: { onModelChange?: (model
 					{error && <div className="mb-1.5 text-destructive">{error}</div>}
 					<ModelMenuList
 						models={surface?.models}
-						effectiveId={pin}
-						effectiveProvider="opencode"
+						// Highlight needs BOTH coordinates of the tier-qualified join key:
+						// provider is the pin's first segment (rows span providers).
+						effectiveId={pin ?? surface?.defaultModel}
+						effectiveProvider={(pin ?? surface?.defaultModel)?.split("/")[0]}
 						onPick={pick}
 						footer={surface?.pending
 							? "Loading OpenCode models…"
