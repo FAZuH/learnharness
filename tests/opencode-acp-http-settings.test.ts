@@ -21,6 +21,7 @@ const { GET } = await import("../app/api/settings/route.ts");
 const { readSettings, writeSettings } = await import("../src/store/settings.ts");
 const { authStore } = await import("../src/store/auth.ts");
 const { resolveOpenCodeService } = await import("../src/agent/acp/service.ts");
+const { openCodeAcpServicePasswordKey: pwKey } = await import("../src/core/settings.ts");
 
 const KEY = "OPENCODE_ACP_SERVICE_PASSWORD";
 const SECRET = "S3CRET-PW-14";
@@ -146,3 +147,75 @@ test("locationDirectory outside the session root is rejected at PUT", async (t) 
 	assert.ok([200, 400].includes(ok.status));
 });
 
+
+test("services PUT: per-service password lives only in auth store; blank preserves; null clears", async (t) => {
+	setup(t);
+	const id = "svc-cred";
+	try { authStore.deleteAuthVar(pwKey(id)); } catch { /* absent ok */ }
+	t.after(() => { try { authStore.deleteAuthVar(pwKey(id)); } catch { /* absent ok */ } });
+	const entry = { id, name: "Cred svc", baseUrl: BASE, username: "opencode" };
+	let res = await put({ enabled: true, services: [{ ...entry, password: SECRET }], activeServiceId: id });
+	assert.equal(res.status, 200);
+	assert.ok(!fs.readFileSync(SETTINGS_FILE, "utf8").includes(SECRET), "settings.json secret-free");
+	assert.equal(authStore.authVars()[pwKey(id)], SECRET);
+	res = await put({ enabled: true, services: [entry], activeServiceId: id });
+	assert.equal(res.status, 200);
+	assert.equal(authStore.authVars()[pwKey(id)], SECRET, "absent password preserves");
+	res = await put({ enabled: true, services: [{ ...entry, password: null }], activeServiceId: id });
+	assert.equal(res.status, 200);
+	assert.equal(authStore.authVars()[pwKey(id)], undefined, "password:null clears only the credential");
+	assert.equal(readSettings()?.opencodeAcp?.services?.[0]?.baseUrl, BASE, "entry retained");
+});
+
+test("removing a service deletes its auth-store credential", async (t) => {
+	setup(t);
+	const id = "svc-gone";
+	try { authStore.deleteAuthVar(pwKey(id)); } catch { /* absent ok */ }
+	let res = await put({ enabled: true, services: [{ id, name: "Gone", baseUrl: BASE, password: SECRET }], activeServiceId: id });
+	assert.equal(res.status, 200);
+	assert.equal(authStore.authVars()[pwKey(id)], SECRET);
+	res = await put({ enabled: true, services: [], activeServiceId: null });
+	assert.equal(res.status, 200);
+	assert.equal(authStore.authVars()[pwKey(id)], undefined, "removed service credential deleted");
+	assert.ok(!readSettings()?.opencodeAcp?.services?.length, "empty services list persists as absent");
+});
+
+test("unknown activeServiceId is a loud PUT 400, not silent discovery fallthrough", async (t) => {
+	setup(t);
+	const res = await put({ enabled: true, services: [{ id: "svc-known", name: "Known", baseUrl: BASE }], activeServiceId: "svc-unknown" });
+	assert.equal(res.status, 400);
+});
+
+test("legacy http credential is copied to the migrated entry per-id key", async (t) => {
+	setup(t);
+	const legacyId = "legacy-override";
+	try { authStore.deleteAuthVar(pwKey(legacyId)); } catch { /* absent ok */ }
+	t.after(() => { try { authStore.deleteAuthVar(pwKey(legacyId)); } catch { /* absent ok */ } });
+	await setPasswordViaRoute();
+	const record = readSettings();
+	assert.equal(record?.opencodeAcp?.services?.[0]?.id, legacyId);
+	assert.equal(authStore.authVars()[pwKey(legacyId)], SECRET, "per-id copy exists for resolution");
+	const resolved = resolveOpenCodeService(
+		{ http: record?.opencodeAcp?.http, services: record?.opencodeAcp?.services, activeServiceId: record?.opencodeAcp?.activeServiceId },
+		{ legacy: authStore.authVars()[KEY] as string | undefined, byId: (i) => authStore.authVars()[pwKey(i)] as string | undefined });
+	assert.equal(resolved?.password, SECRET);
+	assert.equal(resolved?.source, "override");
+});
+
+test("resolution precedence: active entry beats discovery; null active falls back to discovery", async (t) => {
+	setup(t);
+	const xdg = fs.mkdtempSync(join(tmpdir(), "lh-acp-xdg-"));
+	t.after(() => { fs.rmSync(xdg, { recursive: true, force: true }); delete process.env.XDG_CONFIG_HOME; });
+	fs.mkdirSync(join(xdg, "opencode"), { recursive: true });
+	fs.writeFileSync(join(xdg, "opencode", "service.json"), JSON.stringify({ port: 4567, password: "disc-pw" }));
+	process.env.XDG_CONFIG_HOME = xdg;
+	const active = { http: undefined, services: [{ id: "svc-win", name: "Win", baseUrl: "http://127.0.0.1:4999" }], activeServiceId: "svc-win" };
+	const r1 = resolveOpenCodeService(active, { byId: () => "entry-pw" });
+	assert.equal(r1?.baseUrl, "http://127.0.0.1:4999", "active entry wins over discovery");
+	assert.equal(r1?.password, "entry-pw");
+	assert.equal(r1?.source, "override");
+	const r2 = resolveOpenCodeService({ http: undefined, services: [], activeServiceId: null }, {});
+	assert.equal(r2?.baseUrl, "http://127.0.0.1:4567", "null active uses discovery");
+	assert.equal(r2?.source, "discovered");
+	assert.equal(r2?.password, "disc-pw");
+});

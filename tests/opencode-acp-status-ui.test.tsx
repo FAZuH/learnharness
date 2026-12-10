@@ -6,11 +6,14 @@ import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parseHTML } from "linkedom";
 import { OpenCodeAcpInstallationStatus, openCodeAcpStatusLabel } from "../components/settings/opencode-acp-status.tsx";
+import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
+import { installModalDom } from "./modal-dom.ts";
 import type { OpenCodeAcpStatus } from "../src/core/contracts/opencode-acp.ts";
 
 const dom = parseHTML("<html><body></body></html>");
 Object.assign(globalThis, { window: dom.window, document: dom.document, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement,
 	CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true });
+installModalDom(dom);
 const originalFetch = globalThis.fetch;
 let root: Root | undefined, host: HTMLDivElement | undefined;
 const status = (state: OpenCodeAcpStatus["state"], version: string | null = null): OpenCodeAcpStatus => ({ state, version, minimumVersion: "2.4.6" });
@@ -41,7 +44,7 @@ function fixture(probe: (init?: RequestInit) => Promise<Response>, enabled = tru
 }
 async function mount() {
 	host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-	await act(async () => root!.render(<OpenCodeAcpInstallationStatus />));
+	await act(async () => root!.render(<InteractionLayersProvider><OpenCodeAcpInstallationStatus /></InteractionLayersProvider>));
 }
 afterEach(async () => {
 	await act(async () => root?.unmount()); host?.remove(); root = undefined; host = undefined;
@@ -122,36 +125,107 @@ function setInputValue(el: HTMLInputElement, value: string) {
 	props?.onChange?.({ target: el, currentTarget: el });
 }
 
-test("advanced save preserves enabled+model; password write-only (blank omitted, set sent)", async () => {
+test("toggle save preserves services, active selection, and model siblings", async () => {
+	const svc = { id: "svc-remote", name: "Remote box", baseUrl: "http://127.0.0.1:2222" };
 	const fx = fixture(async () => Response.json(status("meets-minimum", "2.4.6")), true, false, {
 		version: 1,
-		opencodeAcp: { enabled: true, model: "opencode/muse-ember-1.1-free", http: { baseUrl: "http://127.0.0.1:1111", passwordSet: true } },
-	});
-	await mount();
-	const pw = document.querySelector<HTMLInputElement>('[data-testid="opencode-acp-http-password"]')!;
-	assert.equal(pw.value, "", "password never rendered back");
-	assert.match(pw.placeholder, /Saved/);
-	const base = document.querySelector<HTMLInputElement>('[data-testid="opencode-acp-http-base-url"]')!;
-	assert.equal(base.value, "http://127.0.0.1:1111");
-	await act(async () => { setInputValue(base, "http://127.0.0.1:2222"); });
-	const saveBtn = document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-http-save"]')!;
-	await act(async () => saveBtn.click());
-	assert.deepEqual(fx.putBodies[fx.putBodies.length - 1]!, { enabled: true, model: "opencode/muse-ember-1.1-free", http: { baseUrl: "http://127.0.0.1:2222" } }, "blank password omitted, siblings preserved");
-	await act(async () => { setInputValue(pw, "s3cret"); });
-	await act(async () => saveBtn.click());
-	assert.equal((fx.putBodies[fx.putBodies.length - 1]!.http as Record<string, unknown>).password, "s3cret");
-});
-
-test("toggle save preserves the http override sibling", async () => {
-	const fx = fixture(async () => Response.json(status("meets-minimum", "2.4.6")), true, false, {
-		version: 1,
-		opencodeAcp: { enabled: true, model: "opencode/muse-ember-1.1-free", http: { baseUrl: "http://127.0.0.1:1111" } },
+		opencodeAcp: { enabled: true, model: "opencode/muse-ember-1.1-free", services: [svc], activeServiceId: "svc-remote" },
 	});
 	await mount();
 	await act(async () => toggle().click());
 	const body = fx.putBodies[fx.putBodies.length - 1]!;
 	assert.equal(body.enabled, false);
 	assert.equal(body.model, "opencode/muse-ember-1.1-free");
-	assert.deepEqual(body.http, { baseUrl: "http://127.0.0.1:1111" });
+	assert.deepEqual(body.services, [svc]);
+	assert.equal(body.activeServiceId, "svc-remote");
 });
 
+test("service dropdown pick switches activeServiceId and preserves siblings", async () => {
+	const svcA = { id: "svc-a", name: "Alpha", baseUrl: "http://127.0.0.1:3001" };
+	const svcB = { id: "svc-b", name: "Beta", baseUrl: "http://127.0.0.1:3002" };
+	const fx = fixture(async () => Response.json(status("meets-minimum", "2.4.6")), true, false, {
+		version: 1,
+		opencodeAcp: { enabled: true, model: "opencode/muse-ember-1.1-free", services: [svcA, svcB], activeServiceId: null },
+	});
+	await mount();
+	const dd = document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-service-dropdown"]')!;
+	assert.match(dd.textContent ?? "", /auto-discovered/, "null active shows the discovered label");
+	await act(async () => dd.click());
+	assert.ok(document.querySelector('[data-testid="opencode-service-pick-discovered"]'), "discovered option listed");
+	assert.ok(document.querySelector('[data-testid="opencode-service-pick-svc-a"]'), "service A listed");
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-pick-svc-b"]')!.click());
+	const body = fx.putBodies[fx.putBodies.length - 1]!;
+	assert.equal(body.activeServiceId, "svc-b");
+	assert.equal(body.enabled, true);
+	assert.equal(body.model, "opencode/muse-ember-1.1-free");
+	assert.equal(body.services, undefined, "absent services = route preserves the list (route suite proves persistence)");
+});
+
+test("manage modal add saves a named service; blank password omitted (write-only)", async () => {
+	const fx = fixture(async () => Response.json(status("meets-minimum", "2.4.6")), true, false, {
+		version: 1,
+		opencodeAcp: { enabled: true, services: [], activeServiceId: null },
+	});
+	await mount();
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-manage"]')!.click());
+	assert.ok(document.querySelector('[data-testid="opencode-service-row-discovered"]'), "discovered row present");
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-services-add"]')!.click());
+	const name = document.querySelector<HTMLInputElement>('[data-testid="opencode-service-name"]')!;
+	const base = document.querySelector<HTMLInputElement>('[data-testid="opencode-service-base-url"]')!;
+	const pw = document.querySelector<HTMLInputElement>('[data-testid="opencode-service-password"]')!;
+	assert.equal(pw.value, "", "password never rendered back");
+	await act(async () => { setInputValue(name, "Isolated test"); });
+	await act(async () => { setInputValue(base, "http://127.0.0.1:4097"); });
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-save"]')!.click());
+	const body = fx.putBodies[fx.putBodies.length - 1]!;
+	assert.equal(body.enabled, true);
+	assert.equal(body.activeServiceId, null);
+	const saved = (body.services as Array<Record<string, unknown>>)[0]!;
+	assert.equal(saved.name, "Isolated test");
+	assert.equal(saved.baseUrl, "http://127.0.0.1:4097");
+	assert.equal(typeof saved.id, "string");
+	assert.ok(!("password" in saved), "blank password omitted");
+	assert.ok(!("passwordSet" in saved), "echo flag stripped before write");
+});
+
+test("manage modal remove drops the service and clears a dangling active id", async () => {
+	const svc = { id: "svc-gone", name: "Gone", baseUrl: "http://127.0.0.1:3333" };
+	const fx = fixture(async () => Response.json(status("meets-minimum", "2.4.6")), true, false, {
+		version: 1,
+		opencodeAcp: { enabled: true, services: [svc], activeServiceId: "svc-gone" },
+	});
+	await mount();
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-manage"]')!.click());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-remove-svc-gone"]')!.click());
+	const body = fx.putBodies[fx.putBodies.length - 1]!;
+	assert.deepEqual(body.services, []);
+	assert.equal(body.activeServiceId, null);
+});
+
+test("discovered row in the modal is read-only: edit shows no save affordance", async () => {
+	fixture(async () => Response.json(status("meets-minimum", "2.4.6")), true, false, {
+		version: 1,
+		opencodeAcp: { enabled: true, services: [], activeServiceId: null },
+	});
+	await mount();
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-manage"]')!.click());
+	assert.ok(!document.querySelector('[data-testid="opencode-service-remove-discovered"]'), "no remove for discovered");
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-edit-discovered"]')!.click());
+	const name = document.querySelector<HTMLInputElement>('[data-testid="opencode-service-name"]')!;
+	assert.ok(name.readOnly === true || name.getAttribute("readonly") !== null, "name field read-only for discovered");
+	assert.ok(!document.querySelector('[data-testid="opencode-service-save"]'), "no save for discovered");
+});
+
+test("test connection saves first, then reports the probed service from status", async () => {
+	const svc = { id: "svc-probe", name: "Probe", baseUrl: "http://127.0.0.1:4444" };
+	const fx = fixture(async () => Response.json({ ...status("meets-minimum", "2.4.6"), services: [{ id: "svc-probe", name: "Probe", host: "127.0.0.1:4444", modelsAvailable: true, modelsCount: 7 }] }), true, false, {
+		version: 1,
+		opencodeAcp: { enabled: true, services: [svc], activeServiceId: null },
+	});
+	await mount();
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-acp-manage"]')!.click());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-edit-svc-probe"]')!.click());
+	await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-service-test"]')!.click());
+	assert.ok(fx.putBodies.length >= 1, "draft saved before probing");
+	assert.match(document.querySelector('[data-testid="opencode-service-test-result"]')?.textContent ?? "", /Connected · 7 models/);
+});

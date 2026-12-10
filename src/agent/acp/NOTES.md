@@ -63,6 +63,24 @@ rejected loudly at PUT (never silent discovery fallthrough), and
 locationDirectory must stay inside the ACP session root (PUT 400 +
 resolution ignores escapes; never mkdirs outside).
 
+Named services (attempt 15): the single override became a list.
+settings.opencodeAcp.services[] holds entries {id, name, baseUrl,
+username?, locationDirectory?, timeoutMs?} and activeServiceId picks
+one (null = auto-discovered desktop service, shown in UI as a
+selectable read-only pseudo-entry that cannot be edited or removed).
+Resolution precedence: active entry > legacy http > discovery
+(<configHome>/opencode/service.json) > none. A legacy attempt-13/14
+http override migrates on read/write to services[0] with id
+legacy-override, name "Override", active; its credential is copied
+from the legacy auth key to the per-id key
+OPENCODE_ACP_SERVICE_PASSWORD_<ID sanitized>. Per-service passwords
+live only in the auth store (write-only; GET echoes passwordSet),
+removing a service deletes its key, and an unknown activeServiceId is
+a loud PUT 400. The status route reports a per-service probe summary
+(password-free) and switching the active service invalidates the
+models cache. Teaching turns still run via the local opencode acp
+binary; services govern the model list only.
+
 Pin-time validation in teacher-session against
 the live ACP session advertisement remains the authority (a stale or
 unadvertised pin fails closed loudly, naming the pin). Pin precedence:
