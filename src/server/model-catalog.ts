@@ -22,7 +22,9 @@ import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { piModels } from "../agent/models.ts";
 import { customProviderAvailable } from "./custom-provider.ts";
-import { teachingDriverCapability } from "./teaching-driver-capability.ts";
+import { acpEffectivePin, teachingDriverCapability } from "./teaching-driver-capability.ts";
+import { peekOpenCodeAcpModels } from "../agent/acp/models.ts";
+import type { TeachingDriverModels } from "../core/contracts/models.ts";
 import { chatGPTConnected, chatGPTModel, chatGPTModels, chatGPTStatus, refreshChatGPTModels } from "../agent/chatgpt-bridge.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { nativeSubscriptionId, nativeSubscriptionConnected, nativeSubscriptionModel, nativeSubscriptionModels, refreshSubscriptionModels } from "../agent/subscription-bridge.ts";
@@ -216,6 +218,32 @@ export function catalogContextLimits(): Map<string, number> {
 	return index;
 }
 
+/** ACP picker surface: last-good advertised OpenCode models (probe cached
+ *  in agent/acp/models.ts; peek kicks a deduped background probe when
+ *  stale) + the effective pin resolution. OpenCode owns billing, so
+ *  entries carry cost null (the menu reads "Unpriced", never fake $0). */
+function teachingDriverModelsSurface(): TeachingDriverModels {
+	const surface = peekOpenCodeAcpModels(true);
+	const pin = acpEffectivePin();
+	return {
+		models: surface.models.map((m) => ({
+			id: m.id,
+			name: m.name ?? m.id,
+			provider: "opencode",
+			reasoning: false,
+			input: ["text" as const],
+			supportedLevels: [],
+			cost: null,
+			contextWindow: null,
+			maxTokens: null,
+		})),
+		available: surface.available,
+		...(surface.defaultModel ? { defaultModel: surface.defaultModel } : {}),
+		pinSource: pin.source,
+		...(pin.pin ? { pin: pin.pin } : {}),
+	};
+}
+
 /** The full picker payload: every model of every configured provider
  *  (sorted by provider then id — stable, diff-friendly) + the config
  *  defaults a settings-less chat runs + the background roles' resolved
@@ -236,6 +264,7 @@ export function modelCatalog(): ModelCatalogResponse {
 		slots: catalogSlots(),
 		providers: catalogProviders(),
 		teachingDriver: teachingDriverCapability(),
+		...(teachingDriverCapability() === "acp" ? { teachingDriverModels: teachingDriverModelsSurface() } : {}),
 	};
 }
 

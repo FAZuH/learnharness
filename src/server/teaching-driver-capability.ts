@@ -10,7 +10,7 @@
  */
 import { settingsStore } from "../store/settings.ts";
 
-/** Optional explicit model pin for ACP sessions (LH_ACP_MODEL). Unset = OpenCode's own default selection. */
+/** Env model pin for ACP sessions (LH_ACP_MODEL). Unset = no env pin. */
 export function acpModelPin(): string | undefined {
 	const pin = process.env.LH_ACP_MODEL?.trim();
 	return pin ? pin : undefined;
@@ -21,4 +21,16 @@ export function teachingDriverCapability(): "acp" | "pi" {
 	if (env === "acp") return "acp";
 	if (env === "pi") return "pi";
 	return settingsStore.readSettings()?.opencodeAcp?.enabled === true ? "acp" : "pi";
+}
+
+/** Effective ACP model pin + where it came from. Precedence: LH_ACP_MODEL
+ *  env > persisted UI pin (settings opencodeAcp.model) > OpenCode default
+ *  (no pin). The env pin always wins so a deployment can force the model
+ *  over a user's saved picker choice; the UI labels that state. */
+export function acpEffectivePin(): { source: "env" | "settings" | "default"; pin?: string } {
+	const env = acpModelPin();
+	if (env) return { source: "env", pin: env };
+	const saved = settingsStore.readSettings()?.opencodeAcp?.model?.trim();
+	if (saved) return { source: "settings", pin: saved };
+	return { source: "default" };
 }

@@ -53,7 +53,7 @@ function envTimeoutMs(name: string, fallback: number): number {
 	return Number.isFinite(raw) && raw > 0 ? raw : fallback;
 }
 
-function sessionRoot(): string {
+export function sessionRoot(): string {
 	return process.env.LH_ACP_SESSION_ROOT ?? path.join(os.tmpdir(), "learnharness-acp");
 }
 
@@ -234,7 +234,7 @@ export class AcpTeacherSession {
 			const option = await this.client.waitForConfigOption(this.sessionId, "model", advertised);
 			if (!option) {
 				throw new AcpUnavailableError(
-					"OpenCode ACP model pin \"" + pin + "\" is not advertised by this session. Advertise it in OpenCode config or unset LH_ACP_MODEL.",
+					"OpenCode ACP model pin \"" + pin + "\" is not advertised by this session. Advertise it in OpenCode config, correct the pin in Settings, or unset LH_ACP_MODEL.",
 				);
 			}
 			if (option.currentValue !== pin) await this.client.setConfigOption(this.sessionId, "model", pin, this.startTimeoutMs());

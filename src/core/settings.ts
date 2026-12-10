@@ -557,7 +557,7 @@ export interface UserSettings {
 	/** Explicit app-wide opt-in; absent/invalid is off, including older records. */
 	claudeCode?: { enabled?: boolean };
 	/** Explicit app-wide opt-in for the OpenCode ACP teaching driver; absent/invalid is off. */
-	opencodeAcp?: { enabled?: boolean };
+	opencodeAcp?: { enabled?: boolean; model?: string };
 	agent?: AgentSettings;
 	/** The strong/cheap/vision model slots (model slots wave, 2026-09-20). */
 	models?: ModelsSettings;
@@ -944,6 +944,14 @@ function sanitizeCompaction(raw: Record<string, unknown>): CompactionSettings {
  * UNKNOWN KEYS PRESERVED VERBATIM (a newer record must survive an older
  * app). Never throws. Non-objects → null.
  */
+/** opencodeAcp section sanitizer: enabled must be boolean; model (the UI
+ *  pin) a non-empty string. Invalid fields drop; both invalid = {}. */
+function opencodeAcpSection(raw: Record<string, unknown>): { enabled?: boolean; model?: string } {
+	const out: { enabled?: boolean; model?: string } = {};
+	if (typeof raw.enabled === "boolean") out.enabled = raw.enabled;
+	if (typeof raw.model === "string" && raw.model.trim() && raw.model.length <= 200) out.model = raw.model.trim();
+	return out;
+}
 export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
 	const r = raw as Record<string, unknown>;
@@ -968,8 +976,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | null {
 	if (r.opencodeAcp !== undefined) {
 		const raw = r.opencodeAcp;
 		out.opencodeAcp = raw !== null && typeof raw === "object" && !Array.isArray(raw)
-			&& typeof (raw as Record<string, unknown>).enabled === "boolean"
-			? { enabled: (raw as { enabled: boolean }).enabled } : {};
+			? opencodeAcpSection(raw as Record<string, unknown>) : {};
 	}
 	if (r.agent !== null && typeof r.agent === "object" && !Array.isArray(r.agent)) {
 		out.agent = sanitizeAgent(r.agent as Record<string, unknown>);

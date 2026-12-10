@@ -10,6 +10,7 @@
 - [ModelCatalogResponse](#modelcatalogresponse)
 - [RolePins](#rolepins) — supporting declaration
 - [SlotPins](#slotpins) — supporting declaration
+- [TeachingDriverModels](#teachingdrivermodels) — supporting declaration
 
 ## CatalogDefaults
 
@@ -252,10 +253,11 @@ export interface ModelCatalogResponse {
     slots: SlotPins;
     providers: CatalogProvider[];
     teachingDriver?: "acp" | "pi";
+    teachingDriverModels?: TeachingDriverModels;
 }
 ```
 
-**Related types:** [CatalogDefaults](contracts-models.md#catalogdefaults), [CatalogProvider](contracts-models.md#catalogprovider), [ModelCatalogEntry](contracts-models.md#modelcatalogentry), [RolePins](contracts-models.md#rolepins), [SlotPins](contracts-models.md#slotpins).
+**Related types:** [CatalogDefaults](contracts-models.md#catalogdefaults), [CatalogProvider](contracts-models.md#catalogprovider), [ModelCatalogEntry](contracts-models.md#modelcatalogentry), [RolePins](contracts-models.md#rolepins), [SlotPins](contracts-models.md#slotpins), [TeachingDriverModels](contracts-models.md#teachingdrivermodels).
 
 **Member index** (including nested object members; inherited members are defined in the linked base types):
 
@@ -265,6 +267,7 @@ export interface ModelCatalogResponse {
 - [slots](#modelcatalogresponse-slots)
 - [providers](#modelcatalogresponse-providers)
 - [teachingDriver](#modelcatalogresponse-teachingdriver)
+- [teachingDriverModels](#modelcatalogresponse-teachingdrivermodels)
 
 ### ModelCatalogResponse models
 
@@ -319,6 +322,14 @@ gates for those sends. Optional: a payload without it keeps the gate.
 teachingDriver?: "acp" | "pi";
 ```
 
+### ModelCatalogResponse teachingDriverModels
+
+ACP-only: OpenCode-advertised teaching models + pin state for the picker. Absent unless the configured driver is ACP.
+
+```ts
+teachingDriverModels?: TeachingDriverModels;
+```
+
 ## RolePins
 
 Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
@@ -356,3 +367,72 @@ export type SlotPins = Record<ModelSlotName, (ModelSlot & {
 ```
 
 **Related types:** [ModelSlot](settings.md#modelslot), [ModelSlotName](settings.md#modelslotname).
+
+## TeachingDriverModels
+
+Supporting declaration used by a public type. This is not an additional runtime API or SDK helper.
+
+OpenCode-advertised models for ACP teaching + the effective pin state.
+Present only when the configured teaching driver is ACP; absent keeps
+pi surfaces untouched. Entries reuse ModelCatalogEntry (provider
+"opencode", cost null — OpenCode owns billing; the picker reads
+"Unpriced", never a fake $0). available=false means the probe could
+not obtain an advertised set (no binary, spawn failure, or no model
+option) — the pi catalog is unaffected and turns fail soft to
+OpenCode's own default selection.
+
+```ts
+export interface TeachingDriverModels {
+    models: ModelCatalogEntry[];
+    available: boolean;
+    defaultModel?: string;
+    pinSource: "env" | "settings" | "default";
+    pin?: string;
+}
+```
+
+**Related types:** [ModelCatalogEntry](contracts-models.md#modelcatalogentry).
+
+**Member index** (including nested object members; inherited members are defined in the linked base types):
+
+- [models](#teachingdrivermodels-models)
+- [available](#teachingdrivermodels-available)
+- [defaultModel](#teachingdrivermodels-defaultmodel)
+- [pinSource](#teachingdrivermodels-pinsource)
+- [pin](#teachingdrivermodels-pin)
+
+### TeachingDriverModels models
+
+```ts
+models: ModelCatalogEntry[];
+```
+
+### TeachingDriverModels available
+
+```ts
+available: boolean;
+```
+
+### TeachingDriverModels defaultModel
+
+OpenCode's own current selection (the no-pin default), when reported.
+
+```ts
+defaultModel?: string;
+```
+
+### TeachingDriverModels pinSource
+
+Where the effective pin comes from: LH_ACP_MODEL env > settings UI pin > none.
+
+```ts
+pinSource: "env" | "settings" | "default";
+```
+
+### TeachingDriverModels pin
+
+The effective pin (advertised provider/model id), when pinSource is not "default".
+
+```ts
+pin?: string;
+```

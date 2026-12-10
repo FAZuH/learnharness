@@ -3,6 +3,7 @@ import { OPENCODE_ACP_MINIMUM_VERSION, type OpenCodeAcpStatus } from "../core/co
 import { initAuthEnv } from "./keys.ts";
 import { subscriptionRequestOrigin } from "./web-subscription-http.ts";
 import { teachingDriverCapability } from "./teaching-driver-capability.ts";
+import { refreshOpenCodeAcpModels, resetOpenCodeAcpModelsCache } from "../agent/acp/models.ts";
 
 /** The Settings status seam: initialize provenance before any child env is copied. */
 export async function openCodeAcpInstallationStatus(refresh = false): Promise<OpenCodeAcpStatus> {
@@ -36,6 +37,8 @@ export async function openCodeAcpInstallationResponse(
 		return Response.json({ error: "OpenCode checks require a same-origin LearnHarness request." }, { status: 403, headers });
 	}
 	const refresh = request.headers.get("x-learnharness-opencode-acp-recheck") === "1";
+	// Explicit recheck also invalidates + re-probes advertised models.
+	if (refresh) { resetOpenCodeAcpModelsCache(); void refreshOpenCodeAcpModels(); }
 	const effective = capability();
 	if (!enabled()) return Response.json({ error: "OpenCode ACP is disabled.", capability: effective }, { status: 403, headers });
 	return Response.json({ ...(await inspect(refresh)), capability: effective }, { headers });

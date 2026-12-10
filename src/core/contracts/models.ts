@@ -66,8 +66,28 @@ export interface ModelCatalogResponse {
 	 * which owns model and billing, so the composer drops LH model/key setup
 	 * gates for those sends. Optional: a payload without it keeps the gate. */
 	teachingDriver?: "acp" | "pi";
+	/** ACP-only: OpenCode-advertised teaching models + pin state for the picker. Absent unless the configured driver is ACP. */
+	teachingDriverModels?: TeachingDriverModels;
 }
 
+/** OpenCode-advertised models for ACP teaching + the effective pin state.
+ *  Present only when the configured teaching driver is ACP; absent keeps
+ *  pi surfaces untouched. Entries reuse ModelCatalogEntry (provider
+ *  "opencode", cost null — OpenCode owns billing; the picker reads
+ *  "Unpriced", never a fake $0). available=false means the probe could
+ *  not obtain an advertised set (no binary, spawn failure, or no model
+ *  option) — the pi catalog is unaffected and turns fail soft to
+ *  OpenCode's own default selection. */
+export interface TeachingDriverModels {
+	models: ModelCatalogEntry[];
+	available: boolean;
+	/** OpenCode's own current selection (the no-pin default), when reported. */
+	defaultModel?: string;
+	/** Where the effective pin comes from: LH_ACP_MODEL env > settings UI pin > none. */
+	pinSource: "env" | "settings" | "default";
+	/** The effective pin (advertised provider/model id), when pinSource is not "default". */
+	pin?: string;
+}
 export type ModelCatalogRefreshOutcome = "updated" | "unchanged" | "no-providers";
 
 /** POST /api/models response. */
