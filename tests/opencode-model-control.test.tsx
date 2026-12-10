@@ -28,15 +28,13 @@ const entry = (id: string, name?: string): ModelCatalogEntry => ({
 	supportedLevels: [], cost: null, contextWindow: null, maxTokens: null,
 });
 
-interface Fixture { puts: Array<Record<string, unknown>>; saved: string[]; pinState: () => string | undefined; releaseStaleSettings: () => void; }
+interface Fixture { puts: Array<Record<string, unknown>>; saved: string[]; pinState: () => string | undefined; resolveSettingsGet: (i: number, body?: { enabled: boolean; model?: string }) => void; }
 
-function fixture(opts: { pinSource: "env" | "settings" | "default"; initialPin?: string; holdFirstSettings?: boolean }): Fixture {
+function fixture(opts: { pinSource: "env" | "settings" | "default"; initialPin?: string; deferredSettings?: boolean }): Fixture {
 	const puts: Array<Record<string, unknown>> = [];
 	const saved: string[] = [];
 	let pinState = opts.initialPin;
-	let settingsGets = 0;
-	let releaseStale: () => void = () => {};
-	const staleSettings = { promise: new Promise<Response>((resolve) => { releaseStale = () => resolve(Response.json({ settings: { version: 1, opencodeAcp: { enabled: false, model: MUSE } } })); }) };
+	const pendingGets: Array<{ resolve: (r: Response) => void }> = [];
 	const envPin = opts.pinSource === "env" ? (opts.initialPin ?? MUSE) : undefined;
 	const surface = (): TeachingDriverModels => ({
 		models: [entry(MUSE, "Muse Ember"), entry(PICKLE)],
@@ -53,7 +51,7 @@ function fixture(opts: { pinSource: "env" | "settings" | "default"; initialPin?:
 			slots: { strong: null, cheap: null, vision: null }, providers: [], teachingDriver: "acp",
 			teachingDriverModels: surface(),
 		});
-		if (u === "/api/settings") { if (opts.holdFirstSettings && settingsGets++ === 0) return staleSettings.promise; return Response.json({ settings: { version: 1, opencodeAcp: { enabled: true, ...(pinState ? { model: pinState } : {}) } } }); }
+		if (u === "/api/settings") { if (opts.deferredSettings) return new Promise<Response>((resolve) => pendingGets.push({ resolve })); return Response.json({ settings: { version: 1, opencodeAcp: { enabled: true, ...(pinState ? { model: pinState } : {}) } } }); }
 		if (u === "/api/settings/opencodeAcp") {
 			assert.equal(init?.method, "PUT");
 			const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -65,7 +63,8 @@ function fixture(opts: { pinSource: "env" | "settings" | "default"; initialPin?:
 	}) as typeof fetch;
 	const off = onSettingsSaved((section) => saved.push(section));
 	afterEach(() => off());
-	return { puts, saved, pinState: () => pinState, releaseStaleSettings: () => releaseStale() };
+	const resolveSettingsGet = (i: number, body?: { enabled: boolean; model?: string }) => { const g = pendingGets[i]; assert.ok(g, "settings GET #" + i + " pending"); g.resolve(Response.json({ settings: { version: 1, opencodeAcp: body ?? { enabled: true, ...(pinState ? { model: pinState } : {}) } } })); };
+	return { puts, saved, pinState: () => pinState, resolveSettingsGet };
 }
 
 const chip = () => document.querySelector<HTMLButtonElement>('[data-testid="opencode-model-chip"]')!;
@@ -122,24 +121,33 @@ test("clear pin: settings-pin menu offers OpenCode default and clears the pin", 
 	assert.equal(fx.pinState(), undefined);
 });
 
-test("out-of-order stale settings read cannot regress the pick (PUT sequence guard)", async () => {
-	const fx = fixture({ pinSource: "settings", initialPin: MUSE, holdFirstSettings: true });
+test("wedge: pick before initial read lands does not strand the section (attempt-12 fix)", async () => {
+	const fx = fixture({ pinSource: "settings", initialPin: MUSE, deferredSettings: true });
+	await mount(); // settings GET#0 (seq 1) in flight, section undefined
+	await act(async () => chip().click());
+	const row = document.querySelector<HTMLButtonElement>('[data-testid="model-option-opencode_big-pickle"]');
+	assert.ok(row, "menu entries present");
+	await act(async () => row!.click()); // savePin with no section yet -> error path
+	assert.deepEqual(fx.puts, [], "no PUT while section unloaded");
+	await act(async () => fx.resolveSettingsGet(0, { enabled: true, model: MUSE }));
+	await act(async () => row!.click()); // retry after read lands: must work without remount
+	assert.deepEqual(fx.puts, [{ enabled: true, model: PICKLE }]);
+});
+
+test("held current-seq read landing after PUT does not regress chip state", async () => {
+	const fx = fixture({ pinSource: "settings", initialPin: MUSE, deferredSettings: true });
 	await mount();
-	// Mount read (seq 1) is held; a fresh notify read (seq 2) loads current section.
-	await act(async () => notifySettingsSaved("opencodeAcp"));
+	await act(async () => fx.resolveSettingsGet(0, { enabled: true, model: MUSE }));
+	await act(async () => notifySettingsSaved("opencodeAcp")); // GET#1 (seq 2) held in flight
 	await act(async () => chip().click());
 	const row = document.querySelector<HTMLButtonElement>('[data-testid="model-option-opencode_big-pickle"]');
 	assert.ok(row);
-	await act(async () => row!.click());
+	await act(async () => row!.click()); // PUT#1 {enabled:true, model:PICKLE}
 	assert.deepEqual(fx.puts, [{ enabled: true, model: PICKLE }]);
-	// The held seq-1 read now lands with stale {enabled:false, model:MUSE}.
-	await act(async () => { fx.releaseStaleSettings(); });
-	await act(async () => {});
-	// Chip still reflects the picked pin; a second pick PUTs enabled:true (no regression).
+	await act(async () => fx.resolveSettingsGet(1, { enabled: false, model: MUSE })); // stale held read lands after PUT
 	await act(async () => chip().click());
 	const row2 = document.querySelector<HTMLButtonElement>('[data-testid="model-option-' + MUSE.replace(/[^a-z0-9-]/gi, "_") + '"]');
-	assert.ok(row2, "menu reopens with advertised entries");
+	assert.ok(row2, "menu reopens");
 	await act(async () => row2!.click());
-	assert.deepEqual(fx.puts[1], { enabled: true, model: MUSE });
+	assert.deepEqual(fx.puts[1], { enabled: true, model: MUSE }, "no regression to stale enabled/model");
 });
-

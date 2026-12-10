@@ -73,11 +73,13 @@ export function OpenCodeModelControl({ onModelChange }: { onModelChange?: (model
 	}, [open, interactions]);
 
 	const savePin = useCallback(async (model: string | undefined) => {
-		// Sequence-bump on write: any read issued before this PUT that
-		// lands after the PUT response must not overwrite the write.
-		const seq = ++sectionReadSeq.current;
 		setError(null);
 		if (!section) { setError("Could not load settings — try again."); return; }
+		// Sequence-bump on write (only once a section exists — bumping on
+		// the error path would strand the in-flight initial read): any
+		// read issued before this PUT that lands after the PUT response
+		// must not overwrite the write.
+		const seq = ++sectionReadSeq.current;
 		try {
 			const res = await fetch("/api/settings/opencodeAcp", {
 				method: "PUT",
