@@ -113,3 +113,23 @@ export function useStrongKeyless(): boolean {
 	const { catalog } = useModelCatalog();
 	return strongKeyless(catalog);
 }
+
+/**
+ * Teaching sends on the ACP driver run on OpenCode, which owns model and
+ * billing; LH model/key setup must not block them. pi teaching sends and every
+ * practice/non-teaching send keep the gate. A missing/older catalog keeps it
+ * too (the safe default while the flag loads).
+ */
+export function skipModelSetupGate(catalog: ModelCatalogResponse | undefined, teaching: boolean): boolean {
+	return teaching && catalog?.teachingDriver === "acp";
+}
+
+/** The composer's model-source label, shown instead of the LH setup CTA when
+ *  OpenCode owns the teaching model. */
+export function OpenCodeModelLabel() {
+	return (
+		<span data-testid="opencode-model-label" className="font-ui text-xs text-muted-foreground">
+			Model managed by OpenCode
+		</span>
+	);
+}
