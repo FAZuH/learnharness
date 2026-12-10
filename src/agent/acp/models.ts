@@ -30,6 +30,10 @@ export interface OpenCodeAcpModelSurface {
 	models: AdvertisedOpenCodeModel[];
 	available: boolean;
 	defaultModel?: string;
+	/** True when serving last-good past its TTL or after a failed re-probe. */
+	stale?: boolean;
+	/** True while the first probe is in flight and nothing is cached yet. */
+	pending?: boolean;
 }
 
 const SUCCESS_TTL_MS = 5 * 60_000;
@@ -39,11 +43,34 @@ const ADVERTISE_WAIT_MS = 5_000;
 
 interface CacheEntry extends OpenCodeAcpModelSurface {
 	at: number;
+	/** Last failed re-probe time (last-good retained); suppresses re-kick briefly. */
+	failAt?: number;
 }
 
 let cache: CacheEntry | undefined;
 let inflight: Promise<OpenCodeAcpModelSurface> | undefined;
 let generation = 0;
+
+// Best-effort probe cleanup if the host process exits mid-probe: sync
+// close + scratch removal (the normal path already does both in finally).
+const activeProbeDirs = new Set<string>();
+const activeProbeClients = new Set<AcpClient>();
+let exitHookRegistered = false;
+function trackProbe(client: AcpClient | undefined, dir: string): void {
+	if (client) activeProbeClients.add(client);
+	activeProbeDirs.add(dir);
+	if (!exitHookRegistered) {
+		exitHookRegistered = true;
+		process.once("exit", () => {
+			for (const c of activeProbeClients) { try { c.close(true); } catch { /* gone */ } }
+			for (const d of activeProbeDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* best effort */ } }
+		});
+	}
+}
+function untrackProbe(client: AcpClient | undefined, dir: string): void {
+	if (client) activeProbeClients.delete(client);
+	activeProbeDirs.delete(dir);
+}
 
 const EMPTY: OpenCodeAcpModelSurface = { models: [], available: false };
 
@@ -54,25 +81,44 @@ function fresh(entry: CacheEntry | undefined): boolean {
 
 /** Synchronous last-good surface for the catalog route. When enabled and
  *  stale/absent, kicks exactly one background probe and serves the
- *  last-good (or empty/unavailable) meanwhile — catalog stays fast. */
+ *  last-good meanwhile — catalog stays fast. A failed re-probe never
+ *  overwrites last-good: it is served marked stale. First-ever peek
+ *  (nothing cached, probe in flight) reports pending, distinct from a
+ *  settled-unavailable probe. */
 export function peekOpenCodeAcpModels(enabled: boolean): OpenCodeAcpModelSurface {
 	if (!enabled) return EMPTY;
-	if (!fresh(cache)) void refreshOpenCodeAcpModels();
-	return cache ?? EMPTY;
+	if (!cache) {
+		void refreshOpenCodeAcpModels();
+		return inflight ? { ...EMPTY, pending: true } : EMPTY;
+	}
+	const stale = !fresh(cache) || (cache.failAt !== undefined && cache.failAt > cache.at);
+	if (!fresh(cache) && !(cache.failAt !== undefined && Date.now() - cache.failAt < FAILURE_TTL_MS)) void refreshOpenCodeAcpModels();
+	return stale ? { ...cache, stale: true } : cache;
 }
 
 /** Explicit probe (deduped while in flight). Resolves the surface; never
- *  rejects — failures cache as unavailable. */
+ *  rejects. A failed probe retains any last-good surface (marked stale)
+ *  instead of overwriting it with unavailable. The dedupe slot is
+ *  generation-tokened: a settling older probe never clears a newer
+ *  probe's slot (reset mid-flight must not cause duplicate spawns). */
 export function refreshOpenCodeAcpModels(): Promise<OpenCodeAcpModelSurface> {
+	if (inflight) return inflight;
 	const gen = generation;
-	inflight ??= probe().then((surface) => {
-		if (gen === generation) cache = { ...surface, at: Date.now() };
-		return surface;
-	}).catch(() => {
-		if (gen === generation) cache = { ...EMPTY, at: Date.now() };
+	const p: Promise<OpenCodeAcpModelSurface> = probe().then((surface) => {
+		if (gen !== generation) return surface;
+		if (surface.available) { cache = { ...surface, at: Date.now() }; return surface; }
+		if (cache?.available) { cache = { ...cache, failAt: Date.now() }; return { ...cache, stale: true }; }
+		cache = { ...EMPTY, at: Date.now() };
 		return EMPTY;
-	}).finally(() => { inflight = undefined; });
-	return inflight;
+	}).catch(() => {
+		if (gen === generation) {
+			if (cache?.available) { cache = { ...cache, failAt: Date.now() }; return { ...cache, stale: true }; }
+			cache = { ...EMPTY, at: Date.now() };
+		}
+		return EMPTY;
+	}).finally(() => { if (inflight === p) inflight = undefined; });
+	inflight = p;
+	return p;
 }
 
 /** Drop the cache (binary recheck / tests). An in-flight probe from the
@@ -91,21 +137,36 @@ async function probe(): Promise<OpenCodeAcpModelSurface> {
 	const dir = fs.mkdtempSync(path.join(sessionRoot(), "model-probe-"));
 	let client: AcpClient | undefined;
 	try {
-		fs.mkdirSync(path.join(dir, "config"), { recursive: true, mode: 0o700 });
+		for (const sub of ["config", "data", "state", "cache"]) fs.mkdirSync(path.join(dir, sub), { recursive: true, mode: 0o700 });
 		// Mirror a teaching session's agent: advertisement differs by agent
 		// (the default agent does not advertise every teaching model).
 		fs.mkdirSync(path.join(dir, ".opencode", "agents"), { recursive: true, mode: 0o700 });
 		fs.writeFileSync(path.join(dir, ".opencode", "agents", "lh-teacher.md"), RESTRICTED_AGENT_MD, { mode: 0o600 });
+		trackProbe(undefined, dir);
 		client = new AcpClient({
 			command: installation.binary,
 			cwd: dir,
-			env: { OPENCODE_CONFIG_DIR: path.join(dir, "config") },
+			// Full DB isolation: the probe writes a session row wherever the
+			// data home points — never the user's live OpenCode DB. Extras
+			// spread after the allowlist in acpChildEnv and win. No auth is
+			// copied: advertisement needs no model call (measured live).
+			env: {
+				OPENCODE_CONFIG_DIR: path.join(dir, "config"),
+				XDG_CONFIG_HOME: path.join(dir, "config"),
+				XDG_DATA_HOME: path.join(dir, "data"),
+				XDG_STATE_HOME: path.join(dir, "state"),
+				XDG_CACHE_HOME: path.join(dir, "cache"),
+			},
 		});
+		trackProbe(client, dir);
 		await client.initialize(PROBE_TIMEOUT_MS);
 		const created = await client.newSession({ cwd: dir, mcpServers: [] }, PROBE_TIMEOUT_MS);
 		const sessionId = String(created.sessionId ?? "");
 		if (!sessionId) return EMPTY;
-		await client.setConfigOption(sessionId, "mode", "lh-teacher", PROBE_TIMEOUT_MS).catch(() => {});
+		// Mode-set failure = probe failure: without the lh-teacher agent the
+		// advertised set is the default agent's (incomplete) — never
+		// serve it as available. Throws into the fail-soft catch below.
+		await client.setConfigOption(sessionId, "mode", "lh-teacher", PROBE_TIMEOUT_MS);
 		const option = await client.waitForConfigOption(
 			sessionId,
 			"model",
@@ -127,6 +188,7 @@ async function probe(): Promise<OpenCodeAcpModelSurface> {
 	} catch {
 		return EMPTY;
 	} finally {
+		untrackProbe(client, dir);
 		try { client?.close(true); } catch { /* already gone */ }
 		try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
 	}
