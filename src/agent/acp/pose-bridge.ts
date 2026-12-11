@@ -9,7 +9,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 export const BRIDGE_NAME = "lh-teacher-bridge";
 export const POSE_TOOL = "pose_question";
 
-/** Every tool the bridge may advertise (attempt 23). The permission allowlist
+/** Every tool the bridge may advertise. The permission allowlist
  *  and ListTools both key on this set; anything else stays rejected. */
 export const BRIDGE_TOOL_NAMES = [POSE_TOOL, "web_search", "web_fetch", "plan_init"] as const;
 export type BridgeToolName = (typeof BRIDGE_TOOL_NAMES)[number];
@@ -52,6 +52,9 @@ export interface BridgeToolCall {
 export interface BridgeToolResult {
 	content: Array<{ type: "text"; text: string }>;
 	isError?: boolean;
+	/** Structured result kept in-process for the LH adapter (never sent to the
+	 *  model): plan_init's {ok, tree} drives the learner-facing plan block. */
+	details?: unknown;
 	[key: string]: unknown;
 }
 
@@ -181,6 +184,10 @@ export async function createPoseBridge(): Promise<PoseBridge> {
 				return errorResult(`unknown bridge tool "${name}"`);
 			}
 			if (!sessionId) return errorResult(`${name} requires ai.opencode/sessionID meta identifying the ACP session`);
+			// Internal deadline only: it returns a tool error to the model, it does
+			// not cancel the handler. serverExecute settles first (30s guard), so a
+			// late result is discarded rather than double-written; plan_init's
+			// parse+save is synchronous and web reads are read-only.
 			const deadline = 60_000;
 			try {
 				const result = await Promise.race([

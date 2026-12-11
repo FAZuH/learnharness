@@ -155,7 +155,7 @@ export class AcpEventAdapter {
 		} as TurnWireEvent);
 		// Same virtual-envelope cast as snapshot(): the dock reads these fields
 		// on turn_end too, and ACP never sends them.
-		this.hooks.send({ type: "turn_end", message: this.snapshot() as unknown as AgentMessage, toolResults: [placeholder] } as TurnWireEvent);
+		this.hooks.send({ type: "turn_end", message: this.snapshot() as unknown as AgentMessage, toolResults: [...this.bridgeResults, placeholder] } as TurnWireEvent);
 		this.hooks.send({ type: "agent_end", messages: this.finalMessages() });
 		this.ended = true;
 		this.hooks.onTerminate();
@@ -179,7 +179,7 @@ export class AcpEventAdapter {
 			toolCallId: call.toolCallId,
 			toolName: call.tool,
 			content: [{ type: "text", text }],
-			details: null,
+			details: (result.details ?? null) as ToolResultMessage["details"],
 			isError: result.isError === true,
 			timestamp: Date.now(),
 		};
@@ -199,7 +199,7 @@ export class AcpEventAdapter {
 		}
 		this.emitMessage("message_update");
 		this.emitMessage("message_end");
-		this.hooks.send({ type: "turn_end", message: this.snapshot() as unknown as AgentMessage, toolResults: [] } as TurnWireEvent);
+		this.hooks.send({ type: "turn_end", message: this.snapshot() as unknown as AgentMessage, toolResults: this.bridgeResults } as TurnWireEvent);
 		this.hooks.send({ type: "agent_end", messages: this.finalMessages() });
 		this.ended = true;
 	}

@@ -8,6 +8,8 @@ import { composeInstructions } from "../src/agent/teacher-agent.ts";
 import { AcpEventAdapter } from "../src/server/acp/event-adapter.ts";
 import type { BridgeToolCall } from "../src/agent/acp/pose-bridge.ts";
 import type { TurnWireEvent } from "../src/server/pi/ui-stream.ts";
+import { planBlocksFor } from "../src/core/plan-blocks.ts";
+import type { LhMessage } from "../src/core/native-messages.ts";
 
 const once = [{ optionId: "once", kind: "allow_once" }, { optionId: "always", kind: "allow_always" }];
 const perm = (toolCall: Record<string, unknown>, options: unknown[] = once) => permissionOutcomeFor({ toolCall, options } as never) as { outcome: { outcome: string; optionId?: string } };
@@ -34,7 +36,14 @@ describe("permission allowlist", () => {
 	it("rejects when no single-use allow option is advertised", () => {
 		assert.equal(perm({ title: "lh-teacher-bridge/web_search", kind: "other" }, [{ optionId: "always", kind: "allow_always" }]).outcome.outcome, "rejected");
 	});
-	it("keeps the structured pose pattern for bare pose titles", () => {
+	it("kind guard applies to declared ids too (M1): execute/edit rejected, MCP-ish kinds allowed", () => {
+		assert.equal(perm({ title: "lh-teacher-bridge/web_fetch", kind: "execute" }).outcome.outcome, "rejected");
+		assert.equal(perm({ title: "lh-teacher-bridge/web_fetch", kind: "fetch" }).outcome.optionId, "once");
+		assert.equal(perm({ title: "lh-teacher-bridge:web_search", kind: "websearch" }).outcome.optionId, "once");
+		assert.equal(perm({ title: "lh-teacher-bridge/plan_init", kind: "edit" }).outcome.outcome, "rejected");
+		assert.equal(perm({ title: "lh-teacher-bridge/plan_init", kind: "other" }).outcome.optionId, "once");
+		assert.equal(perm({ title: "lh-teacher-bridge/pose_question", kind: "execute" }).outcome.outcome, "rejected");
+	});	it("keeps the structured pose pattern for bare pose titles", () => {
 		assert.equal(perm({ title: "pose_question", kind: "other" }).outcome.optionId, "once");
 		assert.equal(perm({ title: "pose_question", kind: "execute" }).outcome.outcome, "rejected", "kind guard still applies to bare ids");
 	});
@@ -49,8 +58,12 @@ describe("ACP instructions honesty", () => {
 		for (const heading of ["## Background research", "## Interactive demos", "## The learner's own images", "## Learner files"]) {
 			assert.ok(!md.includes(heading), "excluded segment absent: " + heading);
 		}
-		// Pi composition is unchanged (no exclusions on the default path).
+		// The retained "dispatch research" clause is rewritten for ACP only.
+		assert.ok(!md.includes("dispatch research"), "no unbridged research dispatch in the ACP prompt");
+		assert.match(md, /verify the specific claim with web_search or web_fetch/);
+		// Pi composition is unchanged (no exclusions or rewrites on the default path).
 		assert.match(composeInstructions("teacher"), /## Background research/);
+		assert.match(composeInstructions("teacher"), /dispatch research to check it/);
 	});
 });
 
@@ -86,5 +99,20 @@ describe("event adapter bridge projection", () => {
 		assert.equal(final[0]?.role, "assistant");
 		assert.equal(final[1]?.role, "toolResult");
 		assert.equal(final[1]?.toolCallId, "tc1");
+	});
+});
+
+describe("plan_init details over ACP (B1)", () => {
+	it("carries details so the plan block is emitted", () => {
+		const tree = { nodes: [{ id: "a", title: "A", status: "pending", edgeIds: [] }], edges: [] };
+		const adapter = new AcpEventAdapter({ send: () => {}, onTerminate: () => {} });
+		adapter.onBridgeTool({ tool: "plan_init", args: { mermaid: "graph TD a[A]" }, sessionId: "s", toolCallId: "tc-plan" },
+			{ content: [{ type: "text", text: "plan saved" }], details: { ok: true, tree } });
+		const final = adapter.finalMessages() as never as LhMessage[];
+		const tr = final.find((m) => (m as { role?: string }).role === "toolResult") as { details?: unknown; toolName?: string };
+		assert.equal(tr?.toolName, "plan_init");
+		assert.deepEqual(tr?.details, { ok: true, tree });
+		const blocks = planBlocksFor([], final, tree as never, final);
+		assert.equal(blocks.length, 1, "a plan block is emitted from the ACP tool result");
 	});
 });

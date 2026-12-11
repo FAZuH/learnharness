@@ -123,7 +123,7 @@ export async function runAcpTeachingTurn(
 		? [{ type: "text", text: "The learner answered your question (graded): " + answerPromptText(appends) + ". Grade it against the answer you committed, then continue the lesson." }]
 		: [{ type: "text", text: input.text || "(continue)" }];
 
-	// Bridge tool set (attempt 23): the SAME LH implementations the pi teacher
+	// Bridge tool set: the SAME LH implementations the pi teacher
 	// gets for web + plan, advertised over the per-session MCP bridge. Native
 	// OpenCode web stays denied; only these declared ids are permitted.
 	const bridgeToolSet = { ...createWebTools(searchProvider), ...planTools({ chatId, chatStore: stores.chatStore }) };
@@ -138,7 +138,7 @@ export async function runAcpTeachingTurn(
 		try {
 			const result = await tool.execute(call.toolCallId, call.args as never);
 			const text = result.content.map((c) => (c.type === "text" ? c.text : "")).filter(Boolean).join("\n");
-			return { content: [{ type: "text", text: text || JSON.stringify(result.details ?? null) }] };
+			return { content: [{ type: "text", text: text || JSON.stringify(result.details ?? null) }], ...(result.details !== undefined ? { details: result.details } : {}) };
 		} catch (error) {
 			return { content: [{ type: "text", text: `${call.tool} failed: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
 		}
