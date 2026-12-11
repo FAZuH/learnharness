@@ -14,7 +14,7 @@ import type { LhMessage } from "../src/core/native-messages.ts";
 const once = [{ optionId: "once", kind: "allow_once" }, { optionId: "always", kind: "allow_always" }];
 const perm = (toolCall: Record<string, unknown>, options: unknown[] = once) => permissionOutcomeFor({ toolCall, options } as never) as { outcome: { outcome: string; optionId?: string } };
 
-describe("bridge tool inventory (attempt 23)", () => {
+describe("bridge tool inventory", () => {
 	it("advertises exactly the shipped set: pose_question, web_search, web_fetch, plan_init", () => {
 		assert.deepEqual([...BRIDGE_TOOL_NAMES], ["pose_question", "web_search", "web_fetch", "plan_init"]);
 	});
@@ -43,7 +43,10 @@ describe("permission allowlist", () => {
 		assert.equal(perm({ title: "lh-teacher-bridge/plan_init", kind: "edit" }).outcome.outcome, "rejected");
 		assert.equal(perm({ title: "lh-teacher-bridge/plan_init", kind: "other" }).outcome.optionId, "once");
 		assert.equal(perm({ title: "lh-teacher-bridge/pose_question", kind: "execute" }).outcome.outcome, "rejected");
-	});	it("keeps the structured pose pattern for bare pose titles", () => {
+	});	it("a declared identity decides alone (no pose rescue): plan_init title + pose rawName + odd kind is rejected", () => {
+		assert.equal(perm({ title: "lh-teacher-bridge/plan_init", rawInput: { tool: "pose_question" }, kind: "mcp" }).outcome.outcome, "rejected");
+	});
+	it("keeps the structured pose pattern for bare pose titles", () => {
 		assert.equal(perm({ title: "pose_question", kind: "other" }).outcome.optionId, "once");
 		assert.equal(perm({ title: "pose_question", kind: "execute" }).outcome.outcome, "rejected", "kind guard still applies to bare ids");
 	});
@@ -82,6 +85,26 @@ describe("bridge HTTP tool calls", () => {
 			const body = await res.text();
 			assert.equal(executed, 0, "never executes without a session correlation");
 			assert.match(body, /sessionID/i);
+		} finally {
+			await bridge.close();
+		}
+	});
+
+	it("strips details from the MCP wire result while the in-process carrier keeps it (B1)", async () => {
+		const bridge = await createPoseBridge();
+		const delivered = { content: [{ type: "text" as const, text: "plan saved" }], details: { ok: true, tree: { nodes: [], edges: [] } } };
+		try {
+			bridge.setToolDefinitions([{ name: "plan_init", description: "d", inputSchema: { type: "object" } }]);
+			bridge.setToolHandler(() => delivered);
+			const res = await fetch(bridge.mcpServer.url, {
+				method: "POST",
+				headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: bridge.mcpServer.headers[0]!.value },
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "plan_init", arguments: { mermaid: "graph TD a[A]" }, _meta: { "ai.opencode/sessionID": "s1" } } }),
+			});
+			const body = await res.text();
+			assert.ok(!body.includes("details"), "wire payload must not carry details");
+			assert.match(body, /plan saved/);
+			assert.deepEqual(delivered.details, { ok: true, tree: { nodes: [], edges: [] } }, "in-process carrier untouched");
 		} finally {
 			await bridge.close();
 		}

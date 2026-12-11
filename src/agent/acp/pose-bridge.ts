@@ -52,8 +52,9 @@ export interface BridgeToolCall {
 export interface BridgeToolResult {
 	content: Array<{ type: "text"; text: string }>;
 	isError?: boolean;
-	/** Structured result kept in-process for the LH adapter (never sent to the
-	 *  model): plan_init's {ok, tree} drives the learner-facing plan block. */
+	/** Structured result for the LH adapter: plan_init's {ok, tree} drives the
+	 *  learner-facing plan block. The bridge strips it before the MCP wire
+	 *  return, so the model-facing tool result carries text only. */
 	details?: unknown;
 	[key: string]: unknown;
 }
@@ -194,7 +195,12 @@ export async function createPoseBridge(): Promise<PoseBridge> {
 					Promise.resolve(toolHandler({ tool: name as BridgeToolName, args: args as unknown as Record<string, unknown>, sessionId, toolCallId: `acp-tool-${randomUUID()}` })),
 					new Promise<BridgeToolResult>((resolve) => setTimeout(() => resolve({ content: [{ type: "text", text: JSON.stringify({ ok: false, error: `${name} timed out after ${deadline}ms` }) }], isError: true }), deadline)),
 				]);
-				return result;
+				// Wire hygiene: `details` is the in-process carrier for the LH adapter
+				// (already consumed by the executor), not model-facing content. Strip
+				// it on a copy so the transport never serializes it; the handler's
+				// object is never mutated.
+				const { details: _details, ...wireResult } = result;
+				return wireResult;
 			} catch (error) {
 				return errorResult(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
 			}

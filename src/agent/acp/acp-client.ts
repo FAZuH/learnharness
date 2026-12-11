@@ -374,7 +374,8 @@ export class AcpClient {
 }
 
 /** Pure permission decision for one session/request_permission (exported for
- *  tests). Declared bridge ids are the only auto-allowed tools. */
+ *  tests). Declared namespaced bridge ids and the legacy pose forms are the
+ *  only auto-allowed tools. */
 export function permissionOutcomeFor(params: RpcNotification["params"]): Record<string, unknown> {
 	const toolCall = (params?.toolCall ?? {}) as { title?: unknown; kind?: unknown; rawInput?: unknown };
 	const kind = typeof toolCall.kind === "string" ? toolCall.kind : "";
@@ -383,11 +384,6 @@ export function permissionOutcomeFor(params: RpcNotification["params"]): Record<
 	const rawName = [raw.tool, raw.name, raw.toolName].find((v): v is string => typeof v === "string");
 	const title = typeof toolCall.title === "string" ? toolCall.title : "";
 	const isPoseId = (id: string) => id === "pose_question" || id.endsWith("/pose_question") || id.endsWith(":pose_question");
-	const declaredBridgeId = (id: string) => {
-		const prefix = id.startsWith(BRIDGE_NAME + "/") ? BRIDGE_NAME + "/" : id.startsWith(BRIDGE_NAME + ":") ? BRIDGE_NAME + ":" : undefined;
-		if (!prefix) return false;
-		return (BRIDGE_TOOL_NAMES as readonly string[]).includes(id.slice(prefix.length));
-	};
 	const identities = [title, rawName ?? ""];
 	const bridgeToolOf = (id: string): string | undefined => {
 		const prefix = id.startsWith(BRIDGE_NAME + "/") ? BRIDGE_NAME + "/" : id.startsWith(BRIDGE_NAME + ":") ? BRIDGE_NAME + ":" : undefined;
@@ -409,7 +405,9 @@ export function permissionOutcomeFor(params: RpcNotification["params"]): Record<
 	const declaredTool = identities.map(bridgeToolOf).find((v): v is string => v !== undefined);
 	const declaredAllowed = declaredTool !== undefined && (bridgeKinds[declaredTool] === "legacy" ? !deniedKinds.has(kind) : bridgeKinds[declaredTool]!.has(kind));
 	const barePoseAllowed = !deniedKinds.has(kind) && identities.some(isPoseId);
-	const isBridge = declaredAllowed || barePoseAllowed;
+	// A declared identity, once present, decides alone: it must never be
+	// rescued by another identity's looser pose pattern (or vetoed by it).
+	const isBridge = declaredTool !== undefined ? declaredAllowed : barePoseAllowed;
 	if (!isBridge) return { outcome: { outcome: "rejected" } };
 	const options = ((params?.options ?? []) as Array<{ optionId?: string; kind?: string }>);
 	// Once-only: select only an advertised single-use allow. Anything else
