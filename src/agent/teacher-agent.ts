@@ -92,9 +92,13 @@ export const CONVERSATION_TOOL_NAMES = Object.freeze([
  *  tests/prompt-overrides.test.ts). Overrides are a static-file read
  *  through config paths, not request state — the store import carries no
  *  chat/job machinery. */
-export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>): string {
+export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, exclude?: readonly string[]): string {
 	const segments = effectivePromptSegments(kind, switches ?? {});
 	return segments
+		// ACP-only exclusions (attempt 23): segments promising tools the ACP
+		// bridge does not ship are dropped so the teacher is never told to use
+		// them. The pi path passes nothing and composes unchanged.
+		.filter((s) => !exclude?.some((suffix) => s.path.endsWith(suffix)))
 		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
 		.map((t) => t.trim())
 		.filter(Boolean)

@@ -23,14 +23,21 @@ function permissionPairs(md: string): Array<{ action: string; effect: string }> 
 }
 
 describe("RESTRICTED_AGENT_MD tool policy", () => {
-	it("denies exactly the five named actions, never a blanket action wildcard", () => {
+	it("denies exactly the named actions, skill LAST (last match wins), never a blanket wildcard", () => {
 		assert.deepEqual(permissionPairs(RESTRICTED_AGENT_MD), [
 			{ action: "shell", effect: "deny" },
 			{ action: "edit", effect: "deny" },
 			{ action: "subagent", effect: "deny" },
 			{ action: "webfetch", effect: "deny" },
 			{ action: "websearch", effect: "deny" },
+			{ action: "skill", effect: "deny" },
 		]);
+	});
+
+	it("body names the bridged tools and no longer claims pose_question is the only tool", () => {
+		assert.ok(!/Use only your own knowledge/.test(RESTRICTED_AGENT_MD));
+		assert.match(RESTRICTED_AGENT_MD, /lh-teacher-bridge tools \(pose_question, web_search, web_fetch, plan_init\)/);
+		assert.match(RESTRICTED_AGENT_MD, /Never run shell commands/);
 	});
 });
 
@@ -86,6 +93,8 @@ describe("runAcpTurn per-turn refresh", () => {
 			chatId: "chat1",
 			onUpdate: () => {},
 			setPoseHandler: () => {},
+			setBridgeTools: () => {},
+			setBridgeHandler: () => {},
 			isStarted: () => true,
 			updateStep: (history: string, step: string) => { seen.push({ history, step }); },
 			prompt: () => new Promise<Record<string, unknown>>((resolve) => { resolvePrompt = resolve; }),

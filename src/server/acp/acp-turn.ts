@@ -2,6 +2,7 @@ import type { Usage } from "@earendil-works/pi-ai";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import type { AcpPromptBlock } from "../../agent/acp/acp-client.ts";
+import type { BridgeToolCall, BridgeToolDefinition, BridgeToolResult } from "../../agent/acp/pose-bridge.ts";
 import { isReplayablePromptError, type AcpTeacherSession, type StartOptions } from "../../agent/acp/teacher-session.ts";
 import { AcpEventAdapter } from "./event-adapter.ts";
 import type { PiTurnHandle, PiTurnSubscriber, TurnWireEvent } from "../pi/ui-stream.ts";
@@ -15,6 +16,10 @@ export interface AcpTurnSpec {
 	enabledSegmentKeys?: Record<string, boolean>;
 	pluginInstructions?: readonly string[];
 	promptBlocks: AcpPromptBlock[];
+	/** Non-pose bridge tools advertised this session (server layer owns them). */
+	bridgeTools?: BridgeToolDefinition[];
+	/** Executes one non-pose bridge call; the adapter surfaces the outcome. */
+	executeBridgeTool?(call: BridgeToolCall): Promise<BridgeToolResult>;
 	/** How the prompt reaches the ACP session. Defaults to a fresh prompt;
 	 * answer turns supply `session.deliverAnswer` to steer a running turn. */
 	deliver?(blocks: AcpPromptBlock[]): Promise<Record<string, unknown>>;
@@ -88,6 +93,12 @@ export function runAcpTurn(spec: AcpTurnSpec): PiTurnHandle {
 			const bindAdapter = () => {
 				session.onUpdate((update) => adapter?.pushUpdate(update));
 				session.setPoseHandler((call) => adapter?.onPose(call));
+				session.setBridgeTools(spec.bridgeTools ?? []);
+				session.setBridgeHandler(async (call) => {
+					const result = await spec.executeBridgeTool?.(call) ?? { content: [{ type: "text", text: JSON.stringify({ ok: false, error: `no executor for ${call.tool}` }) }], isError: true };
+					adapter?.onBridgeTool(call, result);
+					return result;
+				});
 			};
 			bindAdapter();
 			const startOpts = spec.startOpts ?? {

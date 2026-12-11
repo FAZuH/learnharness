@@ -427,6 +427,8 @@ const bridgeGlobal = globalThis as { __lhAcpBridge?: Promise<{ close(): Promise<
 			chatId: "chat-abort-start",
 			onUpdate: () => {},
 			setPoseHandler: () => {},
+			setBridgeTools: () => {},
+			setBridgeHandler: () => {},
 			isStarted: () => false,
 			needsRestart: async () => false,
 			start: () => new Promise<void>((resolve) => { resolveStart = resolve; }),

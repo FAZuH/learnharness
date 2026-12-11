@@ -1,5 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
+import { BRIDGE_NAME, BRIDGE_TOOL_NAMES } from "./pose-bridge.ts";
+
 export interface AcpTextBlock {
 	type: "text";
 	text: string;
@@ -199,30 +201,17 @@ export class AcpClient {
 	}
 
 	/**
-	 * Only the pose_question MCP tool is auto-allowed: it is the teaching
-	 * flow's one tool, and the restricted agent definition already denies
-	 * shell/edit/subagent/web access. Identity comes from structured fields
-	 * only (title / rawInput tool name) — never free-form rawInput text, which
-	 * a foreign tool could spoof by mentioning pose_question in a command.
+	 * Only DECLARED bridge tools are auto-allowed (attempt 23: pose_question
+	 * plus web_search/web_fetch/plan_init; the restricted agent definition
+	 * already denies shell/edit/subagent/native web/skills). Identity comes
+	 * from structured fields only (title / rawInput tool name) — never
+	 * free-form rawInput text, which a foreign tool could spoof by mentioning
+	 * a bridge tool in a command. A namespaced id must be `lh-teacher-bridge/
+	 * <declared tool>`; undeclared ids and native tools stay rejected.
 	 * OpenCode advertises option ids once/always/reject. Only `once` is
 	 * selected; without it the request is rejected (never persisted allow). */
 	private permissionOutcome(params: RpcNotification["params"]): Record<string, unknown> {
-		const toolCall = (params?.toolCall ?? {}) as { title?: unknown; kind?: unknown; rawInput?: unknown };
-		const kind = typeof toolCall.kind === "string" ? toolCall.kind : "";
-		const deniedKinds = new Set(["execute", "shell", "read", "edit", "delete", "move", "fetch", "webfetch", "websearch", "search"]);
-		const raw = (toolCall.rawInput && typeof toolCall.rawInput === "object" ? toolCall.rawInput : {}) as Record<string, unknown>;
-		const rawName = [raw.tool, raw.name, raw.toolName].find((v): v is string => typeof v === "string");
-		const title = typeof toolCall.title === "string" ? toolCall.title : "";
-		const isPoseId = (id: string) => id === "pose_question" || id.endsWith("/pose_question") || id.endsWith(":pose_question") || id.startsWith("lh-teacher-bridge/");
-		const isPose = !deniedKinds.has(kind) && [title, rawName ?? ""].some(isPoseId);
-		if (!isPose) return { outcome: { outcome: "rejected" } };
-		const options = ((params?.options ?? []) as Array<{ optionId?: string; kind?: string }>);
-		// Once-only: select only an advertised single-use allow. Anything else
-		// (always, allow_always, no options) is rejected rather than silently
-		// persisted as a standing permission.
-		const once = options.find((o) => o.optionId === "once");
-		if (!once) return { outcome: { outcome: "rejected" } };
-		return { outcome: { outcome: "selected", optionId: once.optionId } };
+		return permissionOutcomeFor(params);
 	}
 	private sendRaw(obj: unknown): void {
 		if (this.closed) return;
@@ -377,4 +366,34 @@ export class AcpClient {
 			setTimeout(() => { if (this.groupAlive()) this.killChild("SIGKILL"); }, 300).unref();
 		}, 300).unref();
 	}
+}
+
+/** Pure permission decision for one session/request_permission (exported for
+ *  tests, attempt 23). Declared bridge ids are the only auto-allowed tools. */
+export function permissionOutcomeFor(params: RpcNotification["params"]): Record<string, unknown> {
+	const toolCall = (params?.toolCall ?? {}) as { title?: unknown; kind?: unknown; rawInput?: unknown };
+	const kind = typeof toolCall.kind === "string" ? toolCall.kind : "";
+	const deniedKinds = new Set(["execute", "shell", "read", "edit", "delete", "move", "fetch", "webfetch", "websearch", "search"]);
+	const raw = (toolCall.rawInput && typeof toolCall.rawInput === "object" ? toolCall.rawInput : {}) as Record<string, unknown>;
+	const rawName = [raw.tool, raw.name, raw.toolName].find((v): v is string => typeof v === "string");
+	const title = typeof toolCall.title === "string" ? toolCall.title : "";
+	const isPoseId = (id: string) => id === "pose_question" || id.endsWith("/pose_question") || id.endsWith(":pose_question");
+	const declaredBridgeId = (id: string) => {
+		const prefix = id.startsWith(BRIDGE_NAME + "/") ? BRIDGE_NAME + "/" : id.startsWith(BRIDGE_NAME + ":") ? BRIDGE_NAME + ":" : undefined;
+		if (!prefix) return false;
+		return (BRIDGE_TOOL_NAMES as readonly string[]).includes(id.slice(prefix.length));
+	};
+	const identities = [title, rawName ?? ""];
+	// Namespaced declared bridge tools are allowed regardless of the kind
+	// label OpenCode assigns MCP tools; bare pose ids keep the kind guard
+	// so a native tool titled like the bridge can never slip through.
+	const isBridge = identities.some(declaredBridgeId) || (!deniedKinds.has(kind) && identities.some(isPoseId));
+	if (!isBridge) return { outcome: { outcome: "rejected" } };
+	const options = ((params?.options ?? []) as Array<{ optionId?: string; kind?: string }>);
+	// Once-only: select only an advertised single-use allow. Anything else
+	// (always, allow_always, no options) is rejected rather than silently
+	// persisted as a standing permission.
+	const once = options.find((o) => o.optionId === "once");
+	if (!once) return { outcome: { outcome: "rejected" } };
+	return { outcome: { outcome: "selected", optionId: once.optionId } };
 }

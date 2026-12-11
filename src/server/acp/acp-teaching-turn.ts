@@ -9,6 +9,10 @@ import { buildHistoryBlock } from "../../agent/acp/instructions.ts";
 import { AcpUnavailableError, closeAcpSession, getSession } from "../../agent/acp/teacher-session.ts";
 import { acpEffectivePin } from "../teaching-driver-capability.ts";
 import { AcpRpcError } from "../../agent/acp/acp-client.ts";
+import type { BridgeToolCall, BridgeToolName, BridgeToolResult } from "../../agent/acp/pose-bridge.ts";
+import { createWebTools } from "../../agent/tools/web.ts";
+import { planTools } from "../../agent/tools/plan.ts";
+import { searchProvider } from "../search.ts";
 import { beginTurn, endTurn } from "../turn-liveness.ts";
 import { registerTurn, rememberTurnFailure, unregisterTurn } from "../turn-runs.ts";
 import { effectiveSettings, stores } from "../stores.ts";
@@ -119,6 +123,27 @@ export async function runAcpTeachingTurn(
 		? [{ type: "text", text: "The learner answered your question (graded): " + answerPromptText(appends) + ". Grade it against the answer you committed, then continue the lesson." }]
 		: [{ type: "text", text: input.text || "(continue)" }];
 
+	// Bridge tool set (attempt 23): the SAME LH implementations the pi teacher
+	// gets for web + plan, advertised over the per-session MCP bridge. Native
+	// OpenCode web stays denied; only these declared ids are permitted.
+	const bridgeToolSet = { ...createWebTools(searchProvider), ...planTools({ chatId, chatStore: stores.chatStore }) };
+	const bridgeTools = Object.values(bridgeToolSet).map((tool) => ({
+		name: tool.name as BridgeToolName,
+		description: tool.description ?? "",
+		inputSchema: tool.parameters as unknown as Record<string, unknown>,
+	}));
+	const executeBridgeTool = async (call: BridgeToolCall): Promise<BridgeToolResult> => {
+		const tool = bridgeToolSet[call.tool as keyof typeof bridgeToolSet];
+		if (!tool) return { content: [{ type: "text", text: JSON.stringify({ ok: false, error: `unknown bridge tool ${call.tool}` }) }], isError: true };
+		try {
+			const result = await tool.execute(call.toolCallId, call.args as never);
+			const text = result.content.map((c) => (c.type === "text" ? c.text : "")).filter(Boolean).join("\n");
+			return { content: [{ type: "text", text: text || JSON.stringify(result.details ?? null) }] };
+		} catch (error) {
+			return { content: [{ type: "text", text: `${call.tool} failed: ${error instanceof Error ? error.message : String(error)}` }], isError: true };
+		}
+	};
+
 	const turnUsageId = crypto.randomUUID();
 	const steps: CallUsage[] = [];
 	const modelId = ACP_VIRTUAL_MODEL;
@@ -132,6 +157,8 @@ export async function runAcpTeachingTurn(
 			enabledSegmentKeys,
 			pluginInstructions,
 			promptBlocks,
+			bridgeTools,
+			executeBridgeTool,
 			deliver: (blocks) => session.deliverAnswer(blocks),
 			onError: (error) => {
 				console.error(`[chat ${chatId}] ACP turn error:`, error);

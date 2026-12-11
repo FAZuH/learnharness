@@ -3,7 +3,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 
 import type { LhMessage } from "../../core/native-messages.ts";
 import type { AcpUpdate } from "../../agent/acp/acp-client.ts";
-import type { PoseCall, PoseQuestion } from "../../agent/acp/pose-bridge.ts";
+import type { BridgeToolCall, BridgeToolResult, PoseCall, PoseQuestion } from "../../agent/acp/pose-bridge.ts";
 import type { TurnWireEvent } from "../pi/ui-stream.ts";
 
 const emptyUsage = (): Usage => ({
@@ -60,6 +60,7 @@ export class AcpEventAdapter {
 	private ended = false;
 	private posed = false;
 	private poseToolCallId?: string;
+	private bridgeResults: ToolResultMessage[] = [];
 	private usage: Usage = emptyUsage();
 
 	constructor(hooks: AcpAdapterHooks) {
@@ -160,6 +161,32 @@ export class AcpEventAdapter {
 		this.hooks.onTerminate();
 	}
 
+	/** A non-pose bridge tool call (web_search/web_fetch/plan_init). Surfaces
+	 *  the call in the streamed snapshot and records its result so the settled
+	 *  turn keeps the pi shape: assistant toolCall + matching toolResult. */
+	onBridgeTool(call: BridgeToolCall, result: BridgeToolResult): void {
+		if (this.ended) return;
+		const text = result.content.map((c) => c.text).join("\n");
+		this.content.push({ type: "toolCall", id: call.toolCallId, name: call.tool, arguments: call.args } as Content);
+		if (!this.started) {
+			this.started = true;
+			this.emitMessage("message_start");
+		} else {
+			this.emitMessage("message_update");
+		}
+		const toolResult: ToolResultMessage = {
+			role: "toolResult",
+			toolCallId: call.toolCallId,
+			toolName: call.tool,
+			content: [{ type: "text", text }],
+			details: null,
+			isError: result.isError === true,
+			timestamp: Date.now(),
+		};
+		this.bridgeResults.push(toolResult);
+		this.hooks.send({ type: "tool_execution_end", toolCallId: call.toolCallId, toolName: call.tool, result: toolResult, isError: result.isError === true } as TurnWireEvent);
+	}
+
 	/** A normal (non-pose) prompt completion. A steering ack or an error can
 	 * resolve the prompt with no streamed content; that is not a reply and must
 	 * never become a fabricated "(no response)" assistant. */
@@ -202,7 +229,7 @@ export class AcpEventAdapter {
 	finalMessages(): AgentMessage[] {
 		if (!this.started) return [];
 		const assistant = this.assistantEnvelope("stop") as unknown as AgentMessage;
-		if (!this.posed) return [assistant];
+		if (!this.posed) return [assistant, ...this.bridgeResults];
 		const placeholder: ToolResultMessage = {
 			role: "toolResult",
 			toolCallId: this.poseToolCallId!,
@@ -212,6 +239,6 @@ export class AcpEventAdapter {
 			isError: false,
 			timestamp: Date.now(),
 		};
-		return [assistant, placeholder as unknown as AgentMessage];
+		return [assistant, ...this.bridgeResults, placeholder as unknown as AgentMessage];
 	}
 }

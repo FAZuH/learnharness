@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { ACP_START_TIMEOUT_MS, AcpClient, type AcpPromptBlock, type AcpUpdate } from "./acp-client.ts";
 import { getOpenCodeInstallation, OPENCODE_ACP_MINIMUM_VERSION } from "./binary.ts";
-import { createPoseBridge, type PoseBridge, type PoseCall } from "./pose-bridge.ts";
+import { createPoseBridge, type BridgeToolCall, type BridgeToolDefinition, type BridgeToolResult, type PoseBridge, type PoseCall } from "./pose-bridge.ts";
 import { composeAgentsMd, RESTRICTED_AGENT_MD } from "./instructions.ts";
 
 interface SessionGlobal {
@@ -82,6 +82,15 @@ function dispatchPose(call: PoseCall): boolean {
 	if (!session) return false;
 	session.deliverPose(call);
 	return true;
+}
+
+/** Route a non-pose bridge tool call by its ACP session id. The session's
+ *  handler (bound by the server-side turn) owns execution; an unknown
+ *  session or unbound handler is a tool error, never an execution. */
+async function dispatchBridgeTool(call: BridgeToolCall): Promise<BridgeToolResult> {
+	const session = globals().__lhAcpBySessionId?.get(call.sessionId);
+	const result = await session?.deliverBridgeCall(call);
+	return result ?? { content: [{ type: "text", text: JSON.stringify({ ok: false, error: `no ACP session is routed for ${call.tool}` }) }], isError: true };
 }
 
 /** Opted-in ACP driver cannot run: no qualifying opencode binary. Surfaced
@@ -209,10 +218,16 @@ export class AcpTeacherSession {
 		}
 		const poseBridge = await bridge();
 		poseBridge.setPoseHandler(dispatchPose);
+		poseBridge.setToolDefinitions(this.bridgeTools);
+		poseBridge.setToolHandler(dispatchBridgeTool);
 		this.client = new AcpClient({
 			command: installation.binary,
 			cwd: this.cwd,
-			env: { OPENCODE_CONFIG_DIR: this.configDir },
+			// Defense in depth for skill discovery: the HOME compat roots
+			// (~/.claude/skills) are outside OPENCODE_CONFIG_DIR, so the
+			// restricted agent's skill deny rule is the primary lock and this
+			// env flag empties the .claude compatibility list as well.
+			env: { OPENCODE_CONFIG_DIR: this.configDir, OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: "1" },
 		});
 		this.watchClient(this.client);
 		this.client.onUpdate((update, sessionId) => this.updateHandler(update, sessionId));
@@ -258,6 +273,8 @@ export class AcpTeacherSession {
 	}
 
 	private activePose?: (call: PoseCall) => void;
+	private activeBridge?: (call: BridgeToolCall) => Promise<BridgeToolResult> | BridgeToolResult;
+	private bridgeTools: BridgeToolDefinition[] = [];
 
 	deliverPose(call: PoseCall): void {
 		this.activePose?.(call);
@@ -265,6 +282,18 @@ export class AcpTeacherSession {
 
 	setPoseHandler(handler: (call: PoseCall) => void): void {
 		this.activePose = handler;
+	}
+
+	deliverBridgeCall(call: BridgeToolCall): Promise<BridgeToolResult> | BridgeToolResult | undefined {
+		return this.activeBridge?.(call);
+	}
+
+	setBridgeHandler(handler: (call: BridgeToolCall) => Promise<BridgeToolResult> | BridgeToolResult): void {
+		this.activeBridge = handler;
+	}
+
+	setBridgeTools(definitions: BridgeToolDefinition[]): void {
+		this.bridgeTools = definitions;
 	}
 
 	onUpdate(handler: (update: AcpUpdate, sessionId: string) => void): void {

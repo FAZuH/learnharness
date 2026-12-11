@@ -3,6 +3,15 @@ import type { LhMessage } from "../../core/native-messages.ts";
 import type { PlanTree } from "../../core/contracts/plan.ts";
 import { composeInstructions } from "../teacher-agent.ts";
 
+// Segments the ACP driver cannot honor (attempt 23): the jobs/demo/image
+// doctrines and the learner-filesystem doctrine promise tools the bridge
+// does not ship. Pi composes them; ACP turns exclude them.
+const ACP_EXCLUDED_SEGMENTS = ["shared/30-learner-files.md", "teacher/40-jobs.md", "teacher/50-demos.md", "teacher/55-images.md"] as const;
+
+// Honest tool inventory for ACP turns (the remaining prose may still mention
+// unbridged tools; this note is the authoritative correction).
+const ACP_TOOLS_NOTE = "## Tools in this session\n\nYou have pose_question (ask the learner), web_search, web_fetch and plan_init. Nothing else: no shell, file, demo, research-job, graph or subagent tools. Do not promise or attempt them.";
+
 export interface HistorySource {
 	messages: readonly LhMessage[];
 	tree?: PlanTree;
@@ -69,7 +78,9 @@ export function composeAgentsMd(opts: {
 	return [
 		"# LearnHarness teacher session",
 		"",
-		composeInstructions("teacher", opts.enabledSegmentKeys),
+		composeInstructions("teacher", opts.enabledSegmentKeys, ACP_EXCLUDED_SEGMENTS),
+		"",
+		ACP_TOOLS_NOTE,
 		...(opts.pluginInstructions?.length ? ["", ...opts.pluginInstructions] : []),
 		"",
 		POSE_CONTRACT,
@@ -106,6 +117,9 @@ permissions:
   - action: websearch
     resource: "*"
     effect: deny
+  - action: skill
+    resource: "*"
+    effect: deny
 ---
 
-You are the LearnHarness teacher. Follow the root AGENTS.md exactly. Use only your own knowledge and the pose_question tool. Never run shell commands, edit files, fetch the web, or spawn subagents.`;
+You are the LearnHarness teacher. Follow the root AGENTS.md exactly. Use only the lh-teacher-bridge tools (pose_question, web_search, web_fetch, plan_init) and nothing else. Never run shell commands, edit files, fetch the web directly, or spawn subagents.`;

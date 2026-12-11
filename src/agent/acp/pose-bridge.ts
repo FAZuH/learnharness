@@ -9,6 +9,11 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 export const BRIDGE_NAME = "lh-teacher-bridge";
 export const POSE_TOOL = "pose_question";
 
+/** Every tool the bridge may advertise (attempt 23). The permission allowlist
+ *  and ListTools both key on this set; anything else stays rejected. */
+export const BRIDGE_TOOL_NAMES = [POSE_TOOL, "web_search", "web_fetch", "plan_init"] as const;
+export type BridgeToolName = (typeof BRIDGE_TOOL_NAMES)[number];
+
 /** Pre-authored feedback for one option, keyed by that option's exact value. */
 export interface PoseOptionFeedback {
 	value: string;
@@ -36,6 +41,28 @@ export interface PoseCall {
 	toolCallId: string;
 }
 
+export interface BridgeToolCall {
+	tool: BridgeToolName;
+	args: Record<string, unknown>;
+	sessionId: string;
+	toolCallId: string;
+}
+
+/** MCP tool result shape (text content only). */
+export interface BridgeToolResult {
+	content: Array<{ type: "text"; text: string }>;
+	isError?: boolean;
+	[key: string]: unknown;
+}
+
+/** One advertised bridge tool (schema supplied by the server layer that owns
+ *  the real tool, so the agent layer never imports server code). */
+export interface BridgeToolDefinition {
+	name: BridgeToolName;
+	description: string;
+	inputSchema: Record<string, unknown>;
+}
+
 export interface PoseBridge {
 	mcpServer: {
 		type: "http";
@@ -45,6 +72,10 @@ export interface PoseBridge {
 	};
 	/** Return false to report the pose unrouted (no live ACP session). */
 	setPoseHandler(handler: (call: PoseCall) => boolean | void): void;
+	/** Advertised non-pose tools (server layer supplies them before start). */
+	setToolDefinitions(definitions: BridgeToolDefinition[]): void;
+	/** Executes a non-pose bridge tool; routing already checked the session. */
+	setToolHandler(handler: (call: BridgeToolCall) => Promise<BridgeToolResult> | BridgeToolResult): void;
 	/** True while the bridge HTTP server answers (any HTTP response counts). */
 	reachable(): Promise<boolean>;
 	close(): Promise<void>;
@@ -125,6 +156,8 @@ export async function createPoseBridge(): Promise<PoseBridge> {
 	const token = `Bearer ${randomBytes(32).toString("hex")}`;
 	const expected = Buffer.from(token);
 	let poseHandler: (call: PoseCall) => boolean | void = () => {};
+	let toolDefinitions: BridgeToolDefinition[] = [];
+	let toolHandler: (call: BridgeToolCall) => Promise<BridgeToolResult> | BridgeToolResult = () => ({ content: [{ type: "text", text: "no bridge tool handler is registered" }], isError: true });
 
 	// Stateless per-request pairs: one Server/transport pair serves exactly
 	// one MCP client session, so sequential ACP children (new chats, respawns)
@@ -133,15 +166,32 @@ export async function createPoseBridge(): Promise<PoseBridge> {
 	// server->client channel is needed.
 	const makeServer = () => {
 	const server = new Server({ name: BRIDGE_NAME, version: "1.0.0" }, { capabilities: { tools: {} } });
-	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [POSE_TOOL_SCHEMA] }));
+	server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [POSE_TOOL_SCHEMA, ...toolDefinitions] }));
 	server.setRequestHandler(CallToolRequestSchema, async (request) => {
+		const name = String(request.params.name ?? "");
 		const args = (request.params.arguments ?? {}) as unknown as PoseQuestion;
 		const meta = (request.params._meta ?? {}) as Record<string, unknown>;
 		const sessionId = String(meta["ai.opencode/sessionID"] ?? "");
 		const errorResult = (error: string) => ({
 			content: [{ type: "text", text: JSON.stringify({ ok: false, error }) }],
-			isError: true,
+			isError: true as const,
 		});
+		if (name !== POSE_TOOL) {
+			if (!(BRIDGE_TOOL_NAMES as readonly string[]).includes(name)) {
+				return errorResult(`unknown bridge tool "${name}"`);
+			}
+			if (!sessionId) return errorResult(`${name} requires ai.opencode/sessionID meta identifying the ACP session`);
+			const deadline = 60_000;
+			try {
+				const result = await Promise.race([
+					Promise.resolve(toolHandler({ tool: name as BridgeToolName, args: args as unknown as Record<string, unknown>, sessionId, toolCallId: `acp-tool-${randomUUID()}` })),
+					new Promise<BridgeToolResult>((resolve) => setTimeout(() => resolve({ content: [{ type: "text", text: JSON.stringify({ ok: false, error: `${name} timed out after ${deadline}ms` }) }], isError: true }), deadline)),
+				]);
+				return result;
+			} catch (error) {
+				return errorResult(`${name} failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
 		const validationError = poseValidationError(args, sessionId);
 		if (validationError) {
 			console.error("[acp pose bridge] rejected pose:", validationError);
@@ -198,6 +248,12 @@ export async function createPoseBridge(): Promise<PoseBridge> {
 		},
 		setPoseHandler(handler) {
 			poseHandler = handler;
+		},
+		setToolDefinitions(definitions) {
+			toolDefinitions = definitions;
+		},
+		setToolHandler(handler) {
+			toolHandler = handler;
 		},
 		reachable: async () => {
 			if (closed) return false;
