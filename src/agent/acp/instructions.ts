@@ -3,10 +3,21 @@ import type { LhMessage } from "../../core/native-messages.ts";
 import type { PlanTree } from "../../core/contracts/plan.ts";
 import { composeInstructions } from "../teacher-agent.ts";
 
-// Segments the ACP driver cannot honor (attempt 23): the jobs/demo/image
+// Segments the ACP driver cannot honor: the jobs/demo/image
 // doctrines and the learner-filesystem doctrine promise tools the bridge
 // does not ship. Pi composes them; ACP turns exclude them.
 const ACP_EXCLUDED_SEGMENTS = ["shared/30-learner-files.md", "teacher/40-jobs.md", "teacher/50-demos.md", "teacher/55-images.md"] as const;
+
+// ACP-only clause rewrites: a retained sentence may still route the teacher to
+// a tool this driver does not ship. Rewrite the sentence, never fork the
+// segment file (pi composition keeps the source text).
+const ACP_CLAUSE_REWRITES: Array<[RegExp, string]> = [
+	[/where your picture of the field is less than clear, dispatch research to check it: planning is the natural moment for verification, and a clear picture of the ideas is what the lesson stands on\./,
+		"where your picture of the field is less than clear, verify the specific claim with web_search or web_fetch before you plan around it: planning is the natural moment for verification, and a clear picture of the ideas is what the lesson stands on."],
+];
+function acpRewriteClauses(text: string): string {
+	return ACP_CLAUSE_REWRITES.reduce((acc, [pattern, to]) => acc.replace(pattern, to), text);
+}
 
 // Honest tool inventory for ACP turns (the remaining prose may still mention
 // unbridged tools; this note is the authoritative correction).
@@ -78,7 +89,7 @@ export function composeAgentsMd(opts: {
 	return [
 		"# LearnHarness teacher session",
 		"",
-		composeInstructions("teacher", opts.enabledSegmentKeys, ACP_EXCLUDED_SEGMENTS),
+		acpRewriteClauses(composeInstructions("teacher", opts.enabledSegmentKeys, ACP_EXCLUDED_SEGMENTS)),
 		"",
 		ACP_TOOLS_NOTE,
 		...(opts.pluginInstructions?.length ? ["", ...opts.pluginInstructions] : []),
@@ -94,8 +105,9 @@ export function composeAgentsMd(opts: {
 }
 
 /**
- * ACP permissions are allow-by-default: only the five named actions are
- * denied, so the pose_question MCP tool stays callable. Keep denies targeted.
+ * ACP permissions are allow-by-default: only the six named actions are
+ * denied (shell, edit, subagent, webfetch, websearch, skill), so the declared
+ * bridge tools stay callable. Keep denies targeted.
  * A blanket `action: "*" effect: deny` also removes MCP tools (spike C).
  */
 export const RESTRICTED_AGENT_MD = `---

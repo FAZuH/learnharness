@@ -201,15 +201,20 @@ export class AcpClient {
 	}
 
 	/**
-	 * Only DECLARED bridge tools are auto-allowed (attempt 23: pose_question
-	 * plus web_search/web_fetch/plan_init; the restricted agent definition
-	 * already denies shell/edit/subagent/native web/skills). Identity comes
-	 * from structured fields only (title / rawInput tool name) — never
-	 * free-form rawInput text, which a foreign tool could spoof by mentioning
-	 * a bridge tool in a command. A namespaced id must be `lh-teacher-bridge/
-	 * <declared tool>`; undeclared ids and native tools stay rejected.
-	 * OpenCode advertises option ids once/always/reject. Only `once` is
-	 * selected; without it the request is rejected (never persisted allow). */
+	 * Only DECLARED bridge tools are auto-allowed (pose_question, web_search,
+	 * web_fetch, plan_init; the restricted agent definition already denies
+	 * shell/edit/subagent/native web/skills). Identity comes from structured
+	 * fields only (title / rawInput tool name) — never free-form rawInput
+	 * text, which a foreign tool could spoof by mentioning a bridge tool in a
+	 * command. Accepted shapes: `lh-teacher-bridge/<tool>` and
+	 * `lh-teacher-bridge:<tool>` for a declared tool, plus the legacy pose
+	 * forms `pose_question`, `<prefix>/pose_question`,
+	 * `<prefix>:pose_question` (bare pose forms keep the native-kind guard).
+	 * Declared ids get a per-tool kind policy: execute/edit-style kinds are
+	 * rejected, MCP-ish read kinds pass for the web tools, and plan_init
+	 * (which writes) accepts only a neutral kind. OpenCode advertises option
+	 * ids once/always/reject. Only `once` is selected; without it the request
+	 * is rejected (never persisted allow). */
 	private permissionOutcome(params: RpcNotification["params"]): Record<string, unknown> {
 		return permissionOutcomeFor(params);
 	}
@@ -369,7 +374,7 @@ export class AcpClient {
 }
 
 /** Pure permission decision for one session/request_permission (exported for
- *  tests, attempt 23). Declared bridge ids are the only auto-allowed tools. */
+ *  tests). Declared bridge ids are the only auto-allowed tools. */
 export function permissionOutcomeFor(params: RpcNotification["params"]): Record<string, unknown> {
 	const toolCall = (params?.toolCall ?? {}) as { title?: unknown; kind?: unknown; rawInput?: unknown };
 	const kind = typeof toolCall.kind === "string" ? toolCall.kind : "";
@@ -384,10 +389,27 @@ export function permissionOutcomeFor(params: RpcNotification["params"]): Record<
 		return (BRIDGE_TOOL_NAMES as readonly string[]).includes(id.slice(prefix.length));
 	};
 	const identities = [title, rawName ?? ""];
-	// Namespaced declared bridge tools are allowed regardless of the kind
-	// label OpenCode assigns MCP tools; bare pose ids keep the kind guard
-	// so a native tool titled like the bridge can never slip through.
-	const isBridge = identities.some(declaredBridgeId) || (!deniedKinds.has(kind) && identities.some(isPoseId));
+	const bridgeToolOf = (id: string): string | undefined => {
+		const prefix = id.startsWith(BRIDGE_NAME + "/") ? BRIDGE_NAME + "/" : id.startsWith(BRIDGE_NAME + ":") ? BRIDGE_NAME + ":" : undefined;
+		if (!prefix) return undefined;
+		const tool = id.slice(prefix.length);
+		return (BRIDGE_TOOL_NAMES as readonly string[]).includes(tool) ? tool : undefined;
+	};
+	// Kind guard per bridge tool: a declared id is not a blank cheque. Pose keeps
+	// the original "anything but a native dangerous kind" rule; the read-only web
+	// tools accept the MCP-ish labels; plan_init writes to the record, so only a
+	// neutral kind may pass. A native-looking execute/edit kind on a declared id
+	// is rejected.
+	const bridgeKinds: Record<string, "legacy" | Set<string>> = {
+		pose_question: "legacy",
+		web_search: new Set(["", "other", "websearch", "search", "fetch"]),
+		web_fetch: new Set(["", "other", "fetch", "webfetch", "read"]),
+		plan_init: new Set(["", "other"]),
+	};
+	const declaredTool = identities.map(bridgeToolOf).find((v): v is string => v !== undefined);
+	const declaredAllowed = declaredTool !== undefined && (bridgeKinds[declaredTool] === "legacy" ? !deniedKinds.has(kind) : bridgeKinds[declaredTool]!.has(kind));
+	const barePoseAllowed = !deniedKinds.has(kind) && identities.some(isPoseId);
+	const isBridge = declaredAllowed || barePoseAllowed;
 	if (!isBridge) return { outcome: { outcome: "rejected" } };
 	const options = ((params?.options ?? []) as Array<{ optionId?: string; kind?: string }>);
 	// Once-only: select only an advertised single-use allow. Anything else

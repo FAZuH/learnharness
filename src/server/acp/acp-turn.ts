@@ -52,6 +52,9 @@ export function runAcpTurn(spec: AcpTurnSpec): PiTurnHandle {
 	const closeAll = () => {
 		if (settled) return;
 		settled = true;
+		// No tool may execute against a settled turn: the bridge handler resets
+		// to a fixed idle error until the next turn binds a fresh adapter.
+		session.setBridgeHandler(() => ({ content: [{ type: "text" as const, text: JSON.stringify({ ok: false, error: "the teaching turn is no longer running" }) }], isError: true }));
 		for (const sub of subscribers) sub.done();
 		subscribers.clear();
 	};
